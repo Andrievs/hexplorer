@@ -6,7 +6,16 @@
 //  - the cloud (fog) hex is pre-rendered to an offscreen sprite once per
 //    zoom bucket and stamped with drawImage, not re-drawn path by path
 
-import { axialToPixel, axialsInRect, hexCorners, levelBounds, pixelToAxial, SQRT3 } from '$lib/hex';
+import {
+	axialToPixel,
+	axialsInRect,
+	hexCorners,
+	inBounds,
+	levelBounds,
+	pixelToAxial,
+	SQRT3,
+	type Axial
+} from '$lib/hex';
 import { HEX_ICONS } from '$lib/icons';
 import type { HexView } from '$lib/types';
 
@@ -15,6 +24,7 @@ export interface RendererOptions {
 	height: number; // level height in hexes
 	showUnrevealed: boolean; // GM/editor view
 	onHexClick?: (q: number, r: number) => void;
+	onHexHover?: (hex: Axial | null) => void;
 }
 
 const HEX_SIZE = 36; // hex corner radius in world units
@@ -35,6 +45,7 @@ const COLORS = {
 	titleHalo: 'rgba(10, 12, 18, 0.75)',
 	icon: 'rgba(232, 230, 223, 0.9)',
 	selected: '#d9a441',
+	hover: 'rgba(232, 230, 223, 0.45)',
 	link: '#7fa7e0'
 };
 
@@ -60,6 +71,7 @@ export class HexMapRenderer {
 
 	private hexByKey = new Map<string, HexView>();
 	private selected: { q: number; r: number } | null = null;
+	private hovered: Axial | null = null;
 
 	// camera: world point at the canvas center, and zoom factor
 	private camX = 0;
@@ -102,6 +114,7 @@ export class HexMapRenderer {
 		canvas.addEventListener('pointermove', this.onPointerMove);
 		canvas.addEventListener('pointerup', this.onPointerUp);
 		canvas.addEventListener('pointercancel', this.onPointerUp);
+		canvas.addEventListener('pointerleave', this.onPointerLeave);
 		canvas.addEventListener('wheel', this.onWheel, { passive: false });
 	}
 
@@ -112,6 +125,7 @@ export class HexMapRenderer {
 		this.canvas.removeEventListener('pointermove', this.onPointerMove);
 		this.canvas.removeEventListener('pointerup', this.onPointerUp);
 		this.canvas.removeEventListener('pointercancel', this.onPointerUp);
+		this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
 		this.canvas.removeEventListener('wheel', this.onWheel);
 	}
 
@@ -200,9 +214,34 @@ export class HexMapRenderer {
 		}
 	};
 
+	// which hex is under the cursor; null when out of level bounds
+	private updateHover(sx: number, sy: number) {
+		const w = this.screenToWorld(sx, sy);
+		const a = pixelToAxial(w.x, w.y, HEX_SIZE);
+		const next = inBounds(a.q, a.r, this.opts.width, this.opts.height) ? a : null;
+		const changed = next?.q !== this.hovered?.q || next?.r !== this.hovered?.r;
+		if (changed) {
+			this.hovered = next;
+			this.opts.onHexHover?.(next);
+			this.requestRender();
+		}
+	}
+
+	private onPointerLeave = () => {
+		if (this.hovered) {
+			this.hovered = null;
+			this.opts.onHexHover?.(null);
+			this.requestRender();
+		}
+	};
+
 	private onPointerMove = (e: PointerEvent) => {
 		const prev = this.pointers.get(e.pointerId);
-		if (!prev) return;
+		if (!prev) {
+			// no buttons down: plain mouse hover
+			this.updateHover(e.offsetX, e.offsetY);
+			return;
+		}
 		const cur = { x: e.offsetX, y: e.offsetY };
 		this.pointers.set(e.pointerId, cur);
 
@@ -245,6 +284,8 @@ export class HexMapRenderer {
 		e.preventDefault();
 		const factor = Math.exp(-e.deltaY * 0.0015);
 		this.setZoom(this.zoom * factor, e.offsetX, e.offsetY);
+		// zooming changes which hex sits under the cursor
+		this.updateHover(e.offsetX, e.offsetY);
 	};
 
 	// ---- rendering ----------------------------------------------------------
@@ -292,6 +333,10 @@ export class HexMapRenderer {
 		const drawIcons = screenHexR >= ICON_MIN_PX;
 		const drawTitles = screenHexR >= TITLE_MIN_PX;
 		const cloud = this.getCloudSprite();
+		// titles are collected during pass 1 and drawn last, on top of every
+		// border — otherwise neighbouring strokes and the selection outline
+		// paint over the text
+		const titles: Array<{ x: number; y: number; text: string; hasIcon: boolean }> = [];
 
 		// pass 1: hex bodies
 		for (const { q, r } of visible) {
@@ -332,18 +377,7 @@ export class HexMapRenderer {
 			}
 
 			if (drawTitles && hex.title) {
-				const fontPx = Math.max(10, Math.min(15, screenHexR * 0.26));
-				ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
-				ctx.textAlign = 'center';
-				ctx.textBaseline = 'middle';
-				const maxW = screenHexR * 1.6;
-				const text = this.ellipsize(ctx, hex.title, maxW);
-				const ty = s.y + (hex.icon ? screenHexR * 0.55 : 0);
-				ctx.lineWidth = 3;
-				ctx.strokeStyle = COLORS.titleHalo;
-				ctx.strokeText(text, s.x, ty);
-				ctx.fillStyle = COLORS.title;
-				ctx.fillText(text, s.x, ty);
+				titles.push({ x: s.x, y: s.y, text: hex.title, hasIcon: !!hex.icon });
 			}
 
 			// link indicator: small ring in the top-right corner
@@ -363,12 +397,39 @@ export class HexMapRenderer {
 			}
 		}
 
-		// pass 2: selection outline on top
+		// pass 2: hover and selection outlines above the hex borders
+		if (
+			this.hovered &&
+			!(this.hovered.q === this.selected?.q && this.hovered.r === this.selected?.r)
+		) {
+			this.tracePolygon(this.hovered.q, this.hovered.r);
+			ctx.strokeStyle = COLORS.hover;
+			ctx.lineWidth = Math.max(1.5, 2 * this.zoom * 0.75);
+			ctx.stroke();
+		}
 		if (this.selected) {
 			this.tracePolygon(this.selected.q, this.selected.r);
 			ctx.strokeStyle = COLORS.selected;
 			ctx.lineWidth = Math.max(2, 3 * this.zoom * 0.75);
 			ctx.stroke();
+		}
+
+		// pass 3: titles, always above every border
+		if (titles.length > 0) {
+			const fontPx = Math.max(10, Math.min(15, screenHexR * 0.26));
+			ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+			ctx.textAlign = 'center';
+			ctx.textBaseline = 'middle';
+			const maxW = screenHexR * 1.6;
+			for (const t of titles) {
+				const text = this.ellipsize(ctx, t.text, maxW);
+				const ty = t.y + (t.hasIcon ? screenHexR * 0.55 : 0);
+				ctx.lineWidth = 3;
+				ctx.strokeStyle = COLORS.titleHalo;
+				ctx.strokeText(text, t.x, ty);
+				ctx.fillStyle = COLORS.title;
+				ctx.fillText(text, t.x, ty);
+			}
 		}
 	}
 

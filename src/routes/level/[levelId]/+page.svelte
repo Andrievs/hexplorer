@@ -8,6 +8,7 @@
 
 	let hexes = $state<HexView[]>([]);
 	let selected = $state<{ q: number; r: number } | null>(null);
+	let hovered = $state<{ q: number; r: number } | null>(null);
 	let detail = $state<HexDetailView | null>(null);
 	let detailLoading = $state(false);
 	let unexplored = $state(false);
@@ -119,8 +120,13 @@
 				showUnrevealed={canSeeUnrevealed(data.role)}
 				{selected}
 				onHexClick={handleHexClick}
+				onHexHover={(hex) => (hovered = hex)}
 			/>
 		{/key}
+
+		{#if hovered}
+			<div class="coords">{hovered.q}, {hovered.r}</div>
+		{/if}
 
 		{#if selected}
 			<aside class="panel">
@@ -199,6 +205,20 @@
 		position: relative;
 		flex: 1 1 auto;
 		min-height: 0;
+	}
+
+	.coords {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		padding: 2px 10px;
+		background: color-mix(in srgb, var(--panel) 80%, transparent);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+		font-size: 13px;
+		font-variant-numeric: tabular-nums;
+		color: var(--muted);
+		pointer-events: none;
 	}
 
 	.panel {

@@ -9,7 +9,8 @@
 		hexes,
 		showUnrevealed,
 		selected = null,
-		onHexClick
+		onHexClick,
+		onHexHover
 	}: {
 		level: LevelMeta;
 		focus: { q: number; r: number };
@@ -17,6 +18,7 @@
 		showUnrevealed: boolean;
 		selected?: { q: number; r: number } | null;
 		onHexClick?: (q: number, r: number) => void;
+		onHexHover?: (hex: { q: number; r: number } | null) => void;
 	} = $props();
 
 	let canvas: HTMLCanvasElement;
@@ -27,7 +29,8 @@
 			width: level.width,
 			height: level.height,
 			showUnrevealed,
-			onHexClick: (q, r) => onHexClick?.(q, r)
+			onHexClick: (q, r) => onHexClick?.(q, r),
+			onHexHover: (hex) => onHexHover?.(hex)
 		});
 		renderer.focusOn(focus.q, focus.r);
 		return () => {
