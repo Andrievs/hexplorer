@@ -1,5 +1,9 @@
 node_modules
 
+# Local data
+/data
+.claude/settings.local.json
+
 # Output
 .output
 .vercel

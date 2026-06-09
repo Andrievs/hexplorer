@@ -1,0 +1,460 @@
+// Canvas2D hex map renderer. Performance rules that keep this fast on old
+// phones:
+//  - draws only when something changed (no animation loop)
+//  - draws only hexes that intersect the viewport (culling)
+//  - level-of-detail: titles and icons are skipped when hexes are tiny
+//  - the cloud (fog) hex is pre-rendered to an offscreen sprite once per
+//    zoom bucket and stamped with drawImage, not re-drawn path by path
+
+import { axialToPixel, axialsInRect, hexCorners, levelBounds, pixelToAxial, SQRT3 } from '$lib/hex';
+import { HEX_ICONS } from '$lib/icons';
+import type { HexView } from '$lib/types';
+
+export interface RendererOptions {
+	width: number; // level width in hexes
+	height: number; // level height in hexes
+	showUnrevealed: boolean; // GM/editor view
+	onHexClick?: (q: number, r: number) => void;
+}
+
+const HEX_SIZE = 36; // hex corner radius in world units
+const MIN_ZOOM = 0.1;
+const MAX_ZOOM = 4;
+const ICON_MIN_PX = 13; // smallest on-screen hex radius that still draws icons
+const TITLE_MIN_PX = 22;
+
+const COLORS = {
+	emptyFill: '#222633',
+	emptyStroke: '#303548',
+	defaultFill: '#3a4053',
+	stroke: '#11131a',
+	cloudBase: '#272b38',
+	cloudPuff: '#343a4d',
+	cloudEdge: '#3e4459',
+	title: '#e8e6df',
+	titleHalo: 'rgba(10, 12, 18, 0.75)',
+	icon: 'rgba(232, 230, 223, 0.9)',
+	selected: '#d9a441',
+	link: '#7fa7e0'
+};
+
+const iconPaths = new Map<string, Path2D>();
+function iconPath(name: string): Path2D | null {
+	if (!HEX_ICONS[name]) return null;
+	let p = iconPaths.get(name);
+	if (!p) {
+		p = new Path2D(HEX_ICONS[name]);
+		iconPaths.set(name, p);
+	}
+	return p;
+}
+
+function hexKey(q: number, r: number): string {
+	return `${q},${r}`;
+}
+
+export class HexMapRenderer {
+	private canvas: HTMLCanvasElement;
+	private ctx: CanvasRenderingContext2D;
+	private opts: RendererOptions;
+
+	private hexByKey = new Map<string, HexView>();
+	private selected: { q: number; r: number } | null = null;
+
+	// camera: world point at the canvas center, and zoom factor
+	private camX = 0;
+	private camY = 0;
+	private zoom = 1;
+
+	private dpr = 1;
+	private cssWidth = 0;
+	private cssHeight = 0;
+
+	private renderQueued = false;
+	private destroyed = false;
+
+	// pre-rendered fog sprite, rebuilt when the zoom bucket changes
+	private cloudSprite: HTMLCanvasElement | null = null;
+	private cloudSpriteZoom = 0;
+
+	private resizeObserver: ResizeObserver;
+
+	// pointer state for pan / pinch / click detection
+	private pointers = new Map<number, { x: number; y: number }>();
+	private pinchStartDist = 0;
+	private pinchStartZoom = 1;
+	private downAt: { x: number; y: number } | null = null;
+	private dragging = false;
+
+	constructor(canvas: HTMLCanvasElement, opts: RendererOptions) {
+		this.canvas = canvas;
+		this.opts = opts;
+		const ctx = canvas.getContext('2d');
+		if (!ctx) throw new Error('Canvas 2D context unavailable');
+		this.ctx = ctx;
+
+		this.resizeObserver = new ResizeObserver(() => this.handleResize());
+		this.resizeObserver.observe(canvas);
+		this.handleResize();
+
+		canvas.style.touchAction = 'none';
+		canvas.addEventListener('pointerdown', this.onPointerDown);
+		canvas.addEventListener('pointermove', this.onPointerMove);
+		canvas.addEventListener('pointerup', this.onPointerUp);
+		canvas.addEventListener('pointercancel', this.onPointerUp);
+		canvas.addEventListener('wheel', this.onWheel, { passive: false });
+	}
+
+	destroy() {
+		this.destroyed = true;
+		this.resizeObserver.disconnect();
+		this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+		this.canvas.removeEventListener('pointermove', this.onPointerMove);
+		this.canvas.removeEventListener('pointerup', this.onPointerUp);
+		this.canvas.removeEventListener('pointercancel', this.onPointerUp);
+		this.canvas.removeEventListener('wheel', this.onWheel);
+	}
+
+	setHexes(hexes: HexView[]) {
+		this.hexByKey = new Map(hexes.map((h) => [hexKey(h.q, h.r), h]));
+		this.requestRender();
+	}
+
+	upsertHex(hex: HexView) {
+		this.hexByKey.set(hexKey(hex.q, hex.r), hex);
+		this.requestRender();
+	}
+
+	setSelected(sel: { q: number; r: number } | null) {
+		this.selected = sel;
+		this.requestRender();
+	}
+
+	focusOn(q: number, r: number) {
+		const p = axialToPixel(q, r, HEX_SIZE);
+		this.camX = p.x;
+		this.camY = p.y;
+		this.clampCamera();
+		this.requestRender();
+	}
+
+	// ---- coordinate transforms -------------------------------------------
+
+	private worldToScreen(wx: number, wy: number): { x: number; y: number } {
+		return {
+			x: (wx - this.camX) * this.zoom + this.cssWidth / 2,
+			y: (wy - this.camY) * this.zoom + this.cssHeight / 2
+		};
+	}
+
+	private screenToWorld(sx: number, sy: number): { x: number; y: number } {
+		return {
+			x: (sx - this.cssWidth / 2) / this.zoom + this.camX,
+			y: (sy - this.cssHeight / 2) / this.zoom + this.camY
+		};
+	}
+
+	// ---- camera limits ----------------------------------------------------
+
+	private clampCamera() {
+		const b = levelBounds(this.opts.width, this.opts.height);
+		const margin = HEX_SIZE * 4;
+		const minX = b.colMin * HEX_SIZE * 1.5 - margin;
+		const maxX = b.colMax * HEX_SIZE * 1.5 + margin;
+		const minY = b.rowMin * HEX_SIZE * SQRT3 - margin;
+		const maxY = b.rowMax * HEX_SIZE * SQRT3 + margin;
+		this.camX = Math.min(maxX, Math.max(minX, this.camX));
+		this.camY = Math.min(maxY, Math.max(minY, this.camY));
+	}
+
+	private setZoom(next: number, pivotX: number, pivotY: number) {
+		const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+		if (z === this.zoom) return;
+		// keep the world point under the pivot fixed while zooming
+		const before = this.screenToWorld(pivotX, pivotY);
+		this.zoom = z;
+		const after = this.screenToWorld(pivotX, pivotY);
+		this.camX += before.x - after.x;
+		this.camY += before.y - after.y;
+		this.clampCamera();
+		this.requestRender();
+	}
+
+	// ---- input ------------------------------------------------------------
+
+	private onPointerDown = (e: PointerEvent) => {
+		try {
+			this.canvas.setPointerCapture(e.pointerId);
+		} catch {
+			// synthetic events have no active pointer; capture is best-effort
+		}
+		this.pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+		if (this.pointers.size === 1) {
+			this.downAt = { x: e.offsetX, y: e.offsetY };
+			this.dragging = false;
+		} else if (this.pointers.size === 2) {
+			const [a, b] = [...this.pointers.values()];
+			this.pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y);
+			this.pinchStartZoom = this.zoom;
+			this.downAt = null; // a second finger means it is not a click
+		}
+	};
+
+	private onPointerMove = (e: PointerEvent) => {
+		const prev = this.pointers.get(e.pointerId);
+		if (!prev) return;
+		const cur = { x: e.offsetX, y: e.offsetY };
+		this.pointers.set(e.pointerId, cur);
+
+		if (this.pointers.size === 1) {
+			if (this.downAt && Math.hypot(cur.x - this.downAt.x, cur.y - this.downAt.y) > 5) {
+				this.dragging = true;
+			}
+			if (this.dragging) {
+				this.camX -= (cur.x - prev.x) / this.zoom;
+				this.camY -= (cur.y - prev.y) / this.zoom;
+				this.clampCamera();
+				this.requestRender();
+			}
+		} else if (this.pointers.size === 2) {
+			const [a, b] = [...this.pointers.values()];
+			const dist = Math.hypot(a.x - b.x, a.y - b.y);
+			if (this.pinchStartDist > 0) {
+				const midX = (a.x + b.x) / 2;
+				const midY = (a.y + b.y) / 2;
+				this.setZoom((this.pinchStartZoom * dist) / this.pinchStartDist, midX, midY);
+			}
+		}
+	};
+
+	private onPointerUp = (e: PointerEvent) => {
+		this.pointers.delete(e.pointerId);
+		if (this.pointers.size < 2) this.pinchStartDist = 0;
+		if (this.downAt && !this.dragging && this.pointers.size === 0) {
+			const w = this.screenToWorld(e.offsetX, e.offsetY);
+			const { q, r } = pixelToAxial(w.x, w.y, HEX_SIZE);
+			this.opts.onHexClick?.(q, r);
+		}
+		if (this.pointers.size === 0) {
+			this.downAt = null;
+			this.dragging = false;
+		}
+	};
+
+	private onWheel = (e: WheelEvent) => {
+		e.preventDefault();
+		const factor = Math.exp(-e.deltaY * 0.0015);
+		this.setZoom(this.zoom * factor, e.offsetX, e.offsetY);
+	};
+
+	// ---- rendering ----------------------------------------------------------
+
+	private handleResize() {
+		const rect = this.canvas.getBoundingClientRect();
+		if (rect.width === 0 || rect.height === 0) return;
+		this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+		this.cssWidth = rect.width;
+		this.cssHeight = rect.height;
+		this.canvas.width = Math.round(rect.width * this.dpr);
+		this.canvas.height = Math.round(rect.height * this.dpr);
+		this.requestRender();
+	}
+
+	requestRender() {
+		if (this.renderQueued || this.destroyed) return;
+		this.renderQueued = true;
+		requestAnimationFrame(() => {
+			this.renderQueued = false;
+			if (!this.destroyed) this.render();
+		});
+	}
+
+	private render() {
+		const ctx = this.ctx;
+		ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+		ctx.clearRect(0, 0, this.cssWidth, this.cssHeight);
+
+		// world-space rectangle currently on screen
+		const tl = this.screenToWorld(0, 0);
+		const br = this.screenToWorld(this.cssWidth, this.cssHeight);
+		const pad = HEX_SIZE;
+		const visible = axialsInRect(
+			tl.x - pad,
+			tl.y - pad,
+			br.x + pad,
+			br.y + pad,
+			HEX_SIZE,
+			this.opts.width,
+			this.opts.height
+		);
+
+		const screenHexR = HEX_SIZE * this.zoom;
+		const drawIcons = screenHexR >= ICON_MIN_PX;
+		const drawTitles = screenHexR >= TITLE_MIN_PX;
+		const cloud = this.getCloudSprite();
+
+		// pass 1: hex bodies
+		for (const { q, r } of visible) {
+			const hex = this.hexByKey.get(hexKey(q, r));
+			const center = axialToPixel(q, r, HEX_SIZE);
+			const s = this.worldToScreen(center.x, center.y);
+
+			if (!hex) {
+				// unexplored: stamp the fog sprite at the exact current hex size
+				const dw = HEX_SIZE * this.zoom * 2;
+				const dh = HEX_SIZE * this.zoom * SQRT3;
+				ctx.drawImage(cloud, s.x - dw / 2, s.y - dh / 2, dw, dh);
+				continue;
+			}
+
+			this.tracePolygon(q, r);
+			ctx.fillStyle = hex.color ?? COLORS.defaultFill;
+			ctx.fill();
+			ctx.strokeStyle = COLORS.stroke;
+			ctx.lineWidth = Math.max(1, this.zoom);
+			ctx.stroke();
+
+			if (drawIcons && hex.icon) {
+				const p = iconPath(hex.icon);
+				if (p) {
+					ctx.save();
+					// icon paths live in a 24x24 box; center and scale to the hex
+					const iconScale = (screenHexR * 1.1) / 24;
+					ctx.translate(s.x - 12 * iconScale, s.y - 12 * iconScale - (drawTitles ? screenHexR * 0.12 : 0));
+					ctx.scale(iconScale, iconScale);
+					ctx.strokeStyle = this.iconColor(hex.color);
+					ctx.lineWidth = 1.7;
+					ctx.lineCap = 'round';
+					ctx.lineJoin = 'round';
+					ctx.stroke(p);
+					ctx.restore();
+				}
+			}
+
+			if (drawTitles && hex.title) {
+				const fontPx = Math.max(10, Math.min(15, screenHexR * 0.26));
+				ctx.font = `600 ${fontPx}px system-ui, sans-serif`;
+				ctx.textAlign = 'center';
+				ctx.textBaseline = 'middle';
+				const maxW = screenHexR * 1.6;
+				const text = this.ellipsize(ctx, hex.title, maxW);
+				const ty = s.y + (hex.icon ? screenHexR * 0.55 : 0);
+				ctx.lineWidth = 3;
+				ctx.strokeStyle = COLORS.titleHalo;
+				ctx.strokeText(text, s.x, ty);
+				ctx.fillStyle = COLORS.title;
+				ctx.fillText(text, s.x, ty);
+			}
+
+			// link indicator: small ring in the top-right corner
+			if (hex.link && screenHexR >= ICON_MIN_PX) {
+				ctx.beginPath();
+				ctx.arc(s.x + screenHexR * 0.52, s.y - screenHexR * 0.52, screenHexR * 0.16, 0, Math.PI * 2);
+				ctx.strokeStyle = COLORS.link;
+				ctx.lineWidth = Math.max(1.5, screenHexR * 0.06);
+				ctx.stroke();
+			}
+
+			// GM view: hex exists but players still see fog — drape a veil
+			if (this.opts.showUnrevealed && !hex.revealed) {
+				this.tracePolygon(q, r);
+				ctx.fillStyle = 'rgba(160, 170, 200, 0.22)';
+				ctx.fill();
+			}
+		}
+
+		// pass 2: selection outline on top
+		if (this.selected) {
+			this.tracePolygon(this.selected.q, this.selected.r);
+			ctx.strokeStyle = COLORS.selected;
+			ctx.lineWidth = Math.max(2, 3 * this.zoom * 0.75);
+			ctx.stroke();
+		}
+	}
+
+	private tracePolygon(q: number, r: number) {
+		const ctx = this.ctx;
+		const corners = hexCorners(q, r, HEX_SIZE);
+		ctx.beginPath();
+		corners.forEach((c, i) => {
+			const s = this.worldToScreen(c.x, c.y);
+			if (i === 0) ctx.moveTo(s.x, s.y);
+			else ctx.lineTo(s.x, s.y);
+		});
+		ctx.closePath();
+	}
+
+	private ellipsize(ctx: CanvasRenderingContext2D, text: string, maxW: number): string {
+		if (ctx.measureText(text).width <= maxW) return text;
+		let lo = 0;
+		let hi = text.length;
+		while (lo < hi) {
+			const mid = Math.ceil((lo + hi) / 2);
+			if (ctx.measureText(text.slice(0, mid) + '…').width <= maxW) lo = mid;
+			else hi = mid - 1;
+		}
+		return lo === 0 ? '' : text.slice(0, lo) + '…';
+	}
+
+	// readable icon color for light hex fills
+	private iconColor(fill: string | null): string {
+		if (!fill) return COLORS.icon;
+		const n = parseInt(fill.slice(1), 16);
+		const lum = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+		return lum > 140 ? 'rgba(20, 22, 30, 0.85)' : COLORS.icon;
+	}
+
+	private getCloudSprite(): HTMLCanvasElement {
+		// bucket zoom so the sprite is reused across small zoom changes
+		const bucket = Math.max(0.1, Math.round(this.zoom * 8) / 8);
+		if (this.cloudSprite && this.cloudSpriteZoom === bucket) return this.cloudSprite;
+
+		const r = HEX_SIZE * bucket;
+		const w = Math.max(4, Math.ceil(r * 2));
+		const h = Math.max(4, Math.ceil(r * SQRT3));
+		const c = document.createElement('canvas');
+		c.width = Math.ceil(w * this.dpr);
+		c.height = Math.ceil(h * this.dpr);
+		const g = c.getContext('2d')!;
+		g.scale(this.dpr, this.dpr);
+		g.translate(w / 2, h / 2);
+
+		// hex silhouette
+		g.beginPath();
+		for (let i = 0; i < 6; i++) {
+			const a = (Math.PI / 3) * i;
+			const x = r * Math.cos(a) * 0.995;
+			const y = r * Math.sin(a) * 0.995;
+			if (i === 0) g.moveTo(x, y);
+			else g.lineTo(x, y);
+		}
+		g.closePath();
+		g.fillStyle = COLORS.cloudBase;
+		g.fill();
+		g.strokeStyle = COLORS.cloudEdge;
+		g.lineWidth = 1;
+		g.stroke();
+
+		// a few puffs, only when hexes are big enough to see them
+		if (r > 8) {
+			g.clip();
+			g.fillStyle = COLORS.cloudPuff;
+			const puffs = [
+				[-0.35, -0.15, 0.34],
+				[0.1, -0.3, 0.3],
+				[0.38, 0.05, 0.28],
+				[-0.05, 0.22, 0.38],
+				[-0.45, 0.28, 0.26]
+			];
+			for (const [px, py, pr] of puffs) {
+				g.beginPath();
+				g.arc(px * r, py * r, pr * r, 0, Math.PI * 2);
+				g.fill();
+			}
+		}
+
+		this.cloudSprite = c;
+		this.cloudSpriteZoom = bucket;
+		return c;
+	}
+}

@@ -1,0 +1,223 @@
+<script lang="ts">
+	import HexMap from '$lib/map/HexMap.svelte';
+	import HexPanel from '$lib/map/HexPanel.svelte';
+	import { canManageMembers, canSeeUnrevealed } from '$lib/roles';
+	import type { HexDetailView, HexView } from '$lib/types';
+
+	let { data } = $props();
+
+	let hexes = $state<HexView[]>([]);
+	let selected = $state<{ q: number; r: number } | null>(null);
+	let detail = $state<HexDetailView | null>(null);
+	let detailLoading = $state(false);
+	let unexplored = $state(false);
+	let loadError = $state('');
+
+	async function loadHexes(levelId: string) {
+		loadError = '';
+		const res = await fetch(`/api/levels/${levelId}/hexes`);
+		if (res.ok) {
+			hexes = (await res.json()).hexes;
+		} else {
+			loadError = 'Could not load the map. Try reloading the page.';
+		}
+	}
+
+	// reload everything when navigating between levels (portals)
+	$effect(() => {
+		const levelId = data.level.id;
+		selected = null;
+		detail = null;
+		unexplored = false;
+		loadHexes(levelId);
+	});
+
+	async function handleHexClick(q: number, r: number) {
+		if (selected && selected.q === q && selected.r === r) {
+			closePanel();
+			return;
+		}
+		selected = { q, r };
+		detail = null;
+		unexplored = false;
+
+		const known = hexes.find((h) => h.q === q && h.r === r);
+		if (!known && !canSeeUnrevealed(data.role)) {
+			unexplored = true;
+			return;
+		}
+		detailLoading = true;
+		try {
+			const res = await fetch(`/api/levels/${data.level.id}/hex/${q}/${r}`);
+			if (res.ok) {
+				detail = await res.json();
+			} else if (res.status === 404) {
+				unexplored = true;
+			}
+		} finally {
+			detailLoading = false;
+		}
+	}
+
+	// after any edit the API returns the fresh detail; mirror it onto the map
+	function applyDetail(d: HexDetailView) {
+		detail = d;
+		const view: HexView = {
+			q: d.q,
+			r: d.r,
+			title: d.title,
+			color: d.color,
+			icon: d.icon,
+			revealed: d.revealed,
+			link: d.link
+		};
+		const idx = hexes.findIndex((h) => h.q === d.q && h.r === d.r);
+		if (idx >= 0) hexes[idx] = view;
+		else hexes.push(view);
+	}
+
+	function closePanel() {
+		selected = null;
+		detail = null;
+		unexplored = false;
+	}
+</script>
+
+<svelte:head><title>{data.level.name} — {data.world.name}</title></svelte:head>
+
+<div class="map-page">
+	<header class="toolbar">
+		<div class="crumbs">
+			<a href="/">Worlds</a>
+			<span class="sep">/</span>
+			{#if data.level.id === data.world.rootLevelId}
+				<strong>{data.world.name}</strong>
+			{:else}
+				<a href={`/level/${data.world.rootLevelId}`}>{data.world.name}</a>
+				<span class="sep">/</span>
+				<strong>{data.level.name}</strong>
+			{/if}
+		</div>
+		<div class="toolbar-right">
+			<span class="role-badge">{data.role}</span>
+			{#if canManageMembers(data.role)}
+				<a class="btn secondary small" href={`/world/${data.world.id}/members`}>Members</a>
+			{/if}
+		</div>
+	</header>
+
+	{#if loadError}
+		<p class="error map-error">{loadError}</p>
+	{/if}
+
+	<div class="map-area">
+		{#key data.level.id}
+			<HexMap
+				level={data.level}
+				focus={data.focus}
+				{hexes}
+				showUnrevealed={canSeeUnrevealed(data.role)}
+				{selected}
+				onHexClick={handleHexClick}
+			/>
+		{/key}
+
+		{#if selected}
+			<aside class="panel">
+				<HexPanel
+					levelId={data.level.id}
+					role={data.role}
+					q={selected.q}
+					r={selected.r}
+					{detail}
+					loading={detailLoading}
+					{unexplored}
+					onUpdated={applyDetail}
+					onClose={closePanel}
+				/>
+			</aside>
+		{/if}
+	</div>
+</div>
+
+<style>
+	.map-page {
+		display: flex;
+		flex-direction: column;
+		height: 100%;
+	}
+
+	.toolbar {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 12px;
+		padding: 6px 16px;
+		background: var(--panel);
+		border-bottom: 1px solid var(--border);
+		flex: 0 0 auto;
+	}
+
+	.crumbs {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		min-width: 0;
+		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
+	}
+
+	.sep {
+		color: var(--muted);
+	}
+
+	.toolbar-right {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+	}
+
+	.role-badge {
+		font-size: 13px;
+		color: var(--muted);
+		border: 1px solid var(--border);
+		border-radius: 99px;
+		padding: 1px 10px;
+	}
+
+	.small {
+		padding: 4px 12px;
+		font-size: 14px;
+	}
+
+	.map-error {
+		margin: 8px 16px;
+	}
+
+	.map-area {
+		position: relative;
+		flex: 1 1 auto;
+		min-height: 0;
+	}
+
+	.panel {
+		position: absolute;
+		top: 0;
+		right: 0;
+		bottom: 0;
+		width: min(360px, 100%);
+		background: var(--panel);
+		border-left: 1px solid var(--border);
+		overflow-y: auto;
+	}
+
+	@media (max-width: 600px) {
+		.panel {
+			top: 40%;
+			width: 100%;
+			border-left: none;
+			border-top: 1px solid var(--border);
+		}
+	}
+</style>

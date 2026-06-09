@@ -1,0 +1,160 @@
+import { error, json } from '@sveltejs/kit';
+import { and, eq } from 'drizzle-orm';
+import { db } from '$lib/server/db';
+import { hexes, hexLinks, notes, users, type Hex } from '$lib/server/db/schema';
+import { requireLevelAccess, parseAxial } from '$lib/server/api';
+import {
+	canEditHexes,
+	canReveal,
+	canSeePrivateDesc,
+	canSeeUnrevealed,
+	type Role
+} from '$lib/roles';
+import { inBounds } from '$lib/hex';
+import { isValidIcon } from '$lib/icons';
+import type { HexDetailView } from '$lib/types';
+import type { RequestHandler } from './$types';
+
+function getHexRow(levelId: string, q: number, r: number): Hex | undefined {
+	return db
+		.select()
+		.from(hexes)
+		.where(and(eq(hexes.levelId, levelId), eq(hexes.q, q), eq(hexes.r, r)))
+		.get();
+}
+
+function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, userId: string): HexDetailView {
+	if (!hex) {
+		return {
+			id: null,
+			q,
+			r,
+			title: null,
+			color: null,
+			icon: null,
+			revealed: false,
+			link: null,
+			publicDesc: null,
+			privateDesc: null,
+			notes: []
+		};
+	}
+	const link = db.select().from(hexLinks).where(eq(hexLinks.hexId, hex.id)).get();
+	const noteRows = db
+		.select({ note: notes, username: users.username })
+		.from(notes)
+		.innerJoin(users, eq(notes.authorId, users.id))
+		.where(eq(notes.hexId, hex.id))
+		.all();
+	return {
+		id: hex.id,
+		q: hex.q,
+		r: hex.r,
+		title: hex.title,
+		color: hex.color,
+		icon: hex.icon,
+		revealed: hex.revealed,
+		link: link
+			? {
+					targetLevelId: link.targetLevelId,
+					targetQ: link.targetQ,
+					targetR: link.targetR,
+					label: link.label
+				}
+			: null,
+		publicDesc: hex.publicDesc,
+		privateDesc: canSeePrivateDesc(role) ? hex.privateDesc : null,
+		notes: noteRows
+			.filter(({ note }) => note.visibility === 'public' || note.authorId === userId)
+			.map(({ note, username }) => ({
+				id: note.id,
+				author: username,
+				visibility: note.visibility,
+				body: note.body,
+				createdAt: note.createdAt.getTime(),
+				own: note.authorId === userId
+			}))
+	};
+}
+
+export const GET: RequestHandler = async ({ params, locals }) => {
+	const { level, role, user } = requireLevelAccess(params.levelId, locals.user);
+	const { q, r } = parseAxial(params.q, params.r);
+	const hex = getHexRow(level.id, q, r);
+
+	if (!canSeeUnrevealed(role) && !hex?.revealed) {
+		error(404, 'Unexplored hex');
+	}
+	return json(buildDetail(hex, q, r, role, user.id));
+};
+
+// Upsert hex content. Only fields present in the body are changed, and each
+// privileged field is permission-checked separately.
+export const PUT: RequestHandler = async ({ params, locals, request }) => {
+	const { level, role, user } = requireLevelAccess(params.levelId, locals.user);
+	const { q, r } = parseAxial(params.q, params.r);
+	if (!canEditHexes(role)) error(403, 'Your role cannot edit hexes');
+	if (!inBounds(q, r, level.width, level.height)) error(400, 'Hex is outside the level bounds');
+
+	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+	if (!body || typeof body !== 'object') error(400, 'Invalid JSON body');
+
+	const patch: Partial<typeof hexes.$inferInsert> = {};
+
+	if ('title' in body) {
+		const v = body.title;
+		if (v !== null && (typeof v !== 'string' || v.length > 120)) error(400, 'Invalid title');
+		patch.title = (v as string | null) || null;
+	}
+	if ('color' in body) {
+		const v = body.color;
+		if (v !== null && (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v))) {
+			error(400, 'Color must be a #rrggbb value');
+		}
+		patch.color = v as string | null;
+	}
+	if ('icon' in body) {
+		const v = body.icon;
+		if (v !== null && (typeof v !== 'string' || !isValidIcon(v))) error(400, 'Unknown icon');
+		patch.icon = v as string | null;
+	}
+	if ('publicDesc' in body) {
+		const v = body.publicDesc;
+		if (v !== null && (typeof v !== 'string' || v.length > 20000)) error(400, 'Invalid description');
+		patch.publicDesc = (v as string | null) || null;
+	}
+	if ('privateDesc' in body) {
+		if (!canSeePrivateDesc(role)) error(403, 'Only the owner and GMs can edit private notes');
+		const v = body.privateDesc;
+		if (v !== null && (typeof v !== 'string' || v.length > 20000)) error(400, 'Invalid description');
+		patch.privateDesc = (v as string | null) || null;
+	}
+	if ('revealed' in body) {
+		if (!canReveal(role)) error(403, 'Only the owner and GMs can reveal hexes');
+		if (typeof body.revealed !== 'boolean') error(400, 'Invalid revealed flag');
+		patch.revealed = body.revealed;
+	}
+
+	const now = new Date();
+	const existing = getHexRow(level.id, q, r);
+	if (existing) {
+		db.update(hexes)
+			.set({ ...patch, updatedAt: now })
+			.where(eq(hexes.id, existing.id))
+			.run();
+	} else {
+		db.insert(hexes)
+			.values({
+				id: crypto.randomUUID(),
+				levelId: level.id,
+				q,
+				r,
+				createdAt: now,
+				updatedAt: now,
+				...patch
+			})
+			.run();
+	}
+
+	return json(buildDetail(getHexRow(level.id, q, r), q, r, role, user.id));
+};
