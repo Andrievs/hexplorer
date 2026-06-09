@@ -1,0 +1,11 @@
+{
+  "permissions": {
+    "allow": [
+      "mcp__visualize__read_me",
+      "PowerShell($j = Get-Content \"C:\\\\Users\\\\Andrievs\\\\.claude\\\\projects\\\\C--Users-Andrievs-source-repos-hex-map\\\\dafb74ff-32d7-489b-a265-3846066296de\\\\tool-results\\\\toolu_01SnLjwjYsg9fkpcQuremNAx.json\" -Raw | ConvertFrom-Json; $t = $j[0].text; $t.Substring\\(2000, 8000\\))",
+      "mcp__visualize__show_widget",
+      "PowerShell(node --version)",
+      "PowerShell(npm --version)"
+    ]
+  }
+}
