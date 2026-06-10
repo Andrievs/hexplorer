@@ -32,15 +32,16 @@ const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
 const ICON_MIN_PX = 13; // smallest on-screen hex radius that still draws icons
 const TITLE_MIN_PX = 22;
+const FOG_TILE = 512; // world units covered by one cloud tile
+const FOG_OVERSAMPLE = 2; // tile pixels per world unit, for sharpness when zoomed in
 
 const COLORS = {
-	emptyFill: '#222633',
-	emptyStroke: '#303548',
 	defaultFill: '#3a4053',
 	stroke: '#11131a',
 	cloudBase: '#272b38',
 	cloudPuff: '#343a4d',
-	cloudEdge: '#3e4459',
+	cloudWisp: '#3d4459',
+	fogGrid: 'rgba(62, 68, 89, 0.85)',
 	title: '#e8e6df',
 	titleHalo: 'rgba(10, 12, 18, 0.75)',
 	icon: 'rgba(232, 230, 223, 0.9)',
@@ -85,9 +86,8 @@ export class HexMapRenderer {
 	private renderQueued = false;
 	private destroyed = false;
 
-	// pre-rendered fog sprite, rebuilt when the zoom bucket changes
-	private cloudSprite: HTMLCanvasElement | null = null;
-	private cloudSpriteZoom = 0;
+	// seamless cloud tile, rendered once and pattern-filled over the fog
+	private fogPattern: CanvasPattern | null = null;
 
 	private resizeObserver: ResizeObserver;
 
@@ -332,11 +332,14 @@ export class HexMapRenderer {
 		const screenHexR = HEX_SIZE * this.zoom;
 		const drawIcons = screenHexR >= ICON_MIN_PX;
 		const drawTitles = screenHexR >= TITLE_MIN_PX;
-		const cloud = this.getCloudSprite();
 		// titles are collected during pass 1 and drawn last, on top of every
 		// border — otherwise neighbouring strokes and the selection outline
 		// paint over the text
 		const titles: Array<{ x: number; y: number; text: string; hasIcon: boolean }> = [];
+		// all unexplored hexes accumulate into one path, then get a single
+		// pattern fill (the tessellating cloud) and one grid stroke
+		const fogPath = new Path2D();
+		let fogCount = 0;
 
 		// pass 1: hex bodies
 		for (const { q, r } of visible) {
@@ -345,10 +348,8 @@ export class HexMapRenderer {
 			const s = this.worldToScreen(center.x, center.y);
 
 			if (!hex) {
-				// unexplored: stamp the fog sprite at the exact current hex size
-				const dw = HEX_SIZE * this.zoom * 2;
-				const dh = HEX_SIZE * this.zoom * SQRT3;
-				ctx.drawImage(cloud, s.x - dw / 2, s.y - dh / 2, dw, dh);
+				this.addHexToPath(fogPath, q, r);
+				fogCount++;
 				continue;
 			}
 
@@ -395,6 +396,26 @@ export class HexMapRenderer {
 				ctx.fillStyle = 'rgba(160, 170, 200, 0.22)';
 				ctx.fill();
 			}
+		}
+
+		// fog: one tessellating pattern fill across all unexplored hexes,
+		// anchored in world space so it pans and zooms with the map, with the
+		// empty hex grid stroked on top
+		if (fogCount > 0) {
+			const pattern = this.getFogPattern();
+			if (pattern) {
+				const origin = this.worldToScreen(0, 0);
+				const s = this.zoom / FOG_OVERSAMPLE;
+				pattern.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
+				ctx.fillStyle = pattern;
+				ctx.fill(fogPath);
+			} else {
+				ctx.fillStyle = COLORS.cloudBase;
+				ctx.fill(fogPath);
+			}
+			ctx.strokeStyle = COLORS.fogGrid;
+			ctx.lineWidth = Math.max(1, this.zoom * 0.8);
+			ctx.stroke(fogPath);
 		}
 
 		// pass 2: hover and selection outlines above the hex borders
@@ -465,57 +486,78 @@ export class HexMapRenderer {
 		return lum > 140 ? 'rgba(20, 22, 30, 0.85)' : COLORS.icon;
 	}
 
-	private getCloudSprite(): HTMLCanvasElement {
-		// bucket zoom so the sprite is reused across small zoom changes
-		const bucket = Math.max(0.1, Math.round(this.zoom * 8) / 8);
-		if (this.cloudSprite && this.cloudSpriteZoom === bucket) return this.cloudSprite;
+	// like tracePolygon, but appends into a shared Path2D
+	private addHexToPath(path: Path2D, q: number, r: number) {
+		const corners = hexCorners(q, r, HEX_SIZE);
+		corners.forEach((c, i) => {
+			const s = this.worldToScreen(c.x, c.y);
+			if (i === 0) path.moveTo(s.x, s.y);
+			else path.lineTo(s.x, s.y);
+		});
+		path.closePath();
+	}
 
-		const r = HEX_SIZE * bucket;
-		const w = Math.max(4, Math.ceil(r * 2));
-		const h = Math.max(4, Math.ceil(r * SQRT3));
-		const c = document.createElement('canvas');
-		c.width = Math.ceil(w * this.dpr);
-		c.height = Math.ceil(h * this.dpr);
-		const g = c.getContext('2d')!;
-		g.scale(this.dpr, this.dpr);
-		g.translate(w / 2, h / 2);
+	// One seamless cloud tile, rendered once. Cloud clusters are placed,
+	// scaled and rotated by a seeded generator (same look every load), and
+	// every cloud is drawn again at the eight wrap-around offsets so the
+	// tile tessellates without visible seams.
+	private getFogPattern(): CanvasPattern | null {
+		if (this.fogPattern) return this.fogPattern;
 
-		// hex silhouette
-		g.beginPath();
-		for (let i = 0; i < 6; i++) {
-			const a = (Math.PI / 3) * i;
-			const x = r * Math.cos(a) * 0.995;
-			const y = r * Math.sin(a) * 0.995;
-			if (i === 0) g.moveTo(x, y);
-			else g.lineTo(x, y);
-		}
-		g.closePath();
+		const px = FOG_TILE * FOG_OVERSAMPLE;
+		const tile = document.createElement('canvas');
+		tile.width = px;
+		tile.height = px;
+		const g = tile.getContext('2d');
+		if (!g) return null;
+
 		g.fillStyle = COLORS.cloudBase;
-		g.fill();
-		g.strokeStyle = COLORS.cloudEdge;
-		g.lineWidth = 1;
-		g.stroke();
+		g.fillRect(0, 0, px, px);
 
-		// a few puffs, only when hexes are big enough to see them
-		if (r > 8) {
-			g.clip();
-			g.fillStyle = COLORS.cloudPuff;
-			const puffs = [
-				[-0.35, -0.15, 0.34],
-				[0.1, -0.3, 0.3],
-				[0.38, 0.05, 0.28],
-				[-0.05, 0.22, 0.38],
-				[-0.45, 0.28, 0.26]
-			];
-			for (const [px, py, pr] of puffs) {
-				g.beginPath();
-				g.arc(px * r, py * r, pr * r, 0, Math.PI * 2);
-				g.fill();
+		// small deterministic PRNG (LCG) so the fog looks identical everywhere
+		let seed = 0x2f6e2b1;
+		const rnd = () => {
+			seed = (seed * 1664525 + 1013904223) >>> 0;
+			return seed / 0x100000000;
+		};
+
+		const layers: Array<{ count: number; color: string; scale: number }> = [
+			{ count: 38, color: COLORS.cloudPuff, scale: 1 },
+			{ count: 22, color: COLORS.cloudWisp, scale: 0.6 }
+		];
+		for (const layer of layers) {
+			g.fillStyle = layer.color;
+			for (let i = 0; i < layer.count; i++) {
+				const x = rnd() * px;
+				const y = rnd() * px;
+				const scale = (0.7 + rnd() * 0.8) * layer.scale * FOG_OVERSAMPLE;
+				const rot = rnd() * Math.PI * 2;
+				for (const dx of [-px, 0, px]) {
+					for (const dy of [-px, 0, px]) {
+						this.drawCloud(g, x + dx, y + dy, scale, rot);
+					}
+				}
 			}
 		}
 
-		this.cloudSprite = c;
-		this.cloudSpriteZoom = bucket;
-		return c;
+		this.fogPattern = this.ctx.createPattern(tile, 'repeat');
+		return this.fogPattern;
+	}
+
+	// a lumpy cloud silhouette: overlapping circles around an off-center
+	// spine, so rotation actually changes its look
+	private drawCloud(g: CanvasRenderingContext2D, x: number, y: number, scale: number, rot: number) {
+		g.save();
+		g.translate(x, y);
+		g.rotate(rot);
+		g.scale(scale, scale);
+		g.beginPath();
+		g.arc(-22, 4, 14, 0, Math.PI * 2);
+		g.arc(-8, -8, 18, 0, Math.PI * 2);
+		g.arc(10, -2, 15, 0, Math.PI * 2);
+		g.arc(22, 8, 11, 0, Math.PI * 2);
+		g.arc(-2, 8, 16, 0, Math.PI * 2);
+		g.fill();
+		g.restore();
 	}
 }
