@@ -75,10 +75,25 @@
 	</ul>
 
 	{#if manager}
-		<p class="muted hint">
-			New maps are created from a hex: open a map, click a hex, and use “New sub-map” under
-			Travel to branch a region into a city, dungeon, or another plane.
-		</p>
+		<div class="card new-map">
+			<h2>New map</h2>
+			<form method="POST" action="?/create" use:enhance>
+				<label>
+					Name
+					<input name="name" required maxlength="80" placeholder="The Sunless Citadel" />
+				</label>
+				<div class="size-row">
+					<label>Width <input type="number" name="width" value="100" min="1" max="500" /></label>
+					<label>Height <input type="number" name="height" value="100" min="1" max="500" /></label>
+				</div>
+				<button>Create map</button>
+			</form>
+			<p class="muted">
+				A standalone map. Link to it from a hex's Travel panel to make it reachable in play, or
+				set it as the starting map above. You can also branch a new map straight from a hex with
+				“New sub-map”.
+			</p>
+		</div>
 	{/if}
 </div>
 
@@ -169,8 +184,17 @@
 		font-size: 14px;
 	}
 
-	.hint {
-		margin-top: 16px;
-		max-width: 520px;
+	.new-map {
+		margin-top: 24px;
+		max-width: 420px;
+	}
+
+	.new-map h2 {
+		margin-top: 0;
+	}
+
+	.size-row {
+		display: flex;
+		gap: 8px;
 	}
 </style>

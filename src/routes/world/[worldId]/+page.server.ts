@@ -38,6 +38,34 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 };
 
 export const actions: Actions = {
+	create: async ({ params, request, locals }) => {
+		const { world, role } = requireWorld(params.worldId, locals.user?.id);
+		if (!canManageMaps(role)) error(403, 'Only the owner and GMs can create maps');
+		const form = await request.formData();
+		const name = String(form.get('name') ?? '').trim();
+		const widthRaw = form.get('width');
+		const heightRaw = form.get('height');
+		const width = widthRaw == null || widthRaw === '' ? 100 : Number(widthRaw);
+		const height = heightRaw == null || heightRaw === '' ? 100 : Number(heightRaw);
+		if (name.length < 1 || name.length > 80) {
+			return fail(400, { error: 'Map name must be 1–80 characters.' });
+		}
+		if (
+			!Number.isInteger(width) ||
+			!Number.isInteger(height) ||
+			width < 1 ||
+			height < 1 ||
+			width > 500 ||
+			height > 500
+		) {
+			return fail(400, { error: 'Map size must be between 1×1 and 500×500.' });
+		}
+		db.insert(maps)
+			.values({ id: crypto.randomUUID(), worldId: world.id, name, width, height, createdAt: new Date() })
+			.run();
+		return { ok: true };
+	},
+
 	rename: async ({ params, request, locals }) => {
 		const form = await request.formData();
 		const mapId = String(form.get('mapId') ?? '');
