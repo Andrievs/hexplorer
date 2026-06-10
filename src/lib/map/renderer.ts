@@ -28,7 +28,7 @@ export interface RendererOptions {
 }
 
 const HEX_SIZE = 36; // hex corner radius in world units
-const MIN_ZOOM = 0.05; // hard floor; the real limit fits the level to the viewport
+const MIN_ZOOM = 0.25; // hard floor; the real limit scales with the level size
 const MAX_ZOOM = 4;
 const ICON_MIN_PX = 13; // smallest on-screen hex radius that still draws icons
 const TITLE_MIN_PX = 22;
@@ -187,15 +187,15 @@ export class HexMapRenderer {
 		this.camY = Math.min(maxY, Math.max(minY, this.camY));
 	}
 
-	// zooming out stops once the whole level fits on screen (small levels
-	// stop at 100% — beyond that there is nothing more to see)
+	// zooming out stops at roughly half the level span on screen, and never
+	// below an absolute floor (small levels stop at 100%)
 	private minZoom(): number {
 		if (this.cssWidth === 0 || this.cssHeight === 0) return MIN_ZOOM;
 		const b = levelBounds(this.opts.width, this.opts.height);
 		const levelW = (b.colMax - b.colMin + 2) * HEX_SIZE * 1.5;
 		const levelH = (b.rowMax - b.rowMin + 2) * HEX_SIZE * SQRT3;
 		const fit = Math.min(this.cssWidth / levelW, this.cssHeight / levelH) * 0.95;
-		return Math.min(1, Math.max(MIN_ZOOM, fit));
+		return Math.min(1, Math.max(MIN_ZOOM, fit * 2));
 	}
 
 	private setZoom(next: number, pivotX: number, pivotY: number) {
