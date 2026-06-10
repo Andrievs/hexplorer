@@ -36,8 +36,9 @@ const TITLE_MIN_PX = 22;
 // hard to spot; 'square' = plain square tile (the earlier look)
 const FOG_STYLE: 'rhombus' | 'square' = 'rhombus';
 const FOG_TILE = 512; // square style: world units covered by one cloud tile
-const RHOMB_R = 120; // rhombus style: hexagon circumradius in world units
-const FOG_OVERSAMPLE = 2; // tile pixels per world unit, for sharpness when zoomed in
+const RHOMB_R = 180; // rhombus style: hexagon circumradius in world units
+const FOG_OVERSAMPLE = 2; // square tile pixels per world unit, for sharpness when zoomed in
+const RHOMB_OVERSAMPLE = 1.5; // rhombus tile is larger, trade a little sharpness for memory
 
 const COLORS = {
 	defaultFill: '#3a4053',
@@ -92,6 +93,7 @@ export class HexMapRenderer {
 
 	// seamless cloud tile, rendered once and pattern-filled over the fog
 	private fogPattern: CanvasPattern | null = null;
+	private fogPxPerUnit = FOG_OVERSAMPLE; // tile pixels per world unit, set by the tile builder
 
 	private resizeObserver: ResizeObserver;
 
@@ -409,7 +411,7 @@ export class HexMapRenderer {
 			const pattern = this.getFogPattern();
 			if (pattern) {
 				const origin = this.worldToScreen(0, 0);
-				const s = this.zoom / FOG_OVERSAMPLE;
+				const s = this.zoom / this.fogPxPerUnit;
 				pattern.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
 				ctx.fillStyle = pattern;
 				ctx.fill(fogPath);
@@ -525,6 +527,7 @@ export class HexMapRenderer {
 	}
 
 	private buildSquareTile(): HTMLCanvasElement | null {
+		this.fogPxPerUnit = FOG_OVERSAMPLE;
 		const px = FOG_TILE * FOG_OVERSAMPLE;
 		const tile = document.createElement('canvas');
 		tile.width = px;
@@ -566,17 +569,18 @@ export class HexMapRenderer {
 	// variant choice. Slot choices are hashed from the wrapped grid indices,
 	// which keeps opposite tile edges identical (seamless repeat).
 	private buildRhombusTile(): HTMLCanvasElement | null {
+		this.fogPxPerUnit = RHOMB_OVERSAMPLE;
 		const R = RHOMB_R;
 		const COLS = 4; // hexagon columns per tile — must be even to wrap
-		const ROWS = 4;
+		const ROWS = 3;
 		const w = 1.5 * R * COLS;
 		const h = SQRT3 * R * ROWS;
 		const tile = document.createElement('canvas');
-		tile.width = Math.round(w * FOG_OVERSAMPLE);
-		tile.height = Math.round(h * FOG_OVERSAMPLE);
+		tile.width = Math.round(w * RHOMB_OVERSAMPLE);
+		tile.height = Math.round(h * RHOMB_OVERSAMPLE);
 		const g = tile.getContext('2d');
 		if (!g) return null;
-		g.scale(FOG_OVERSAMPLE, FOG_OVERSAMPLE);
+		g.scale(RHOMB_OVERSAMPLE, RHOMB_OVERSAMPLE);
 
 		g.fillStyle = COLORS.cloudBase;
 		g.fillRect(0, 0, w, h);
@@ -595,17 +599,17 @@ export class HexMapRenderer {
 		const variants: Array<Array<{ s: number; t: number; scale: number; rot: number; wisp: boolean }>> = [];
 		for (let v = 0; v < 3; v++) {
 			const clouds = [];
-			const n = 11 + Math.floor(rnd() * 4);
+			const n = 18 + Math.floor(rnd() * 5);
 			for (let i = 0; i < n; i++) {
 				// keep the cluster inside the cell: the closer to an edge,
 				// the smaller it must be (edge distance ≈ min margin × cell height)
-				const s = 0.18 + rnd() * 0.64;
-				const t = 0.18 + rnd() * 0.64;
+				const s = 0.14 + rnd() * 0.72;
+				const t = 0.14 + rnd() * 0.72;
 				const margin = Math.min(s, 1 - s, t, 1 - t) * SQRT3 * 0.5 * RHOMB_R;
 				clouds.push({
 					s,
 					t,
-					scale: Math.min(0.3 + rnd() * 0.4, margin / 42),
+					scale: Math.min(0.34 + rnd() * 0.46, margin / 42),
 					rot: rnd() * Math.PI * 2,
 					wisp: rnd() < 0.35
 				});
@@ -642,7 +646,7 @@ export class HexMapRenderer {
 
 		// sparse small wisps across the whole tile (wrap-around) to soften
 		// the cloud-free channels along the rhombus edges
-		for (let i = 0; i < 70; i++) {
+		for (let i = 0; i < 90; i++) {
 			const x = rnd() * w;
 			const y = rnd() * h;
 			const scale = 0.16 + rnd() * 0.22;
