@@ -1,17 +1,17 @@
 import { error } from '@sveltejs/kit';
 import type { Role } from '$lib/roles';
-import type { Level, User, World } from './db/schema';
-import { getLevelAccess } from './worlds';
+import type { MapRow, User, World } from './db/schema';
+import { getMapAccess } from './worlds';
 
-// Common guard for all hex API endpoints: logged in, level exists, member of
-// the level's world. Anything else is a 401/404 before any data is touched.
-export function requireLevelAccess(
-	levelId: string,
+// Common guard for all hex API endpoints: logged in, map exists, member of
+// the map's world. Anything else is a 401/404 before any data is touched.
+export function requireMapAccess(
+	mapId: string,
 	user: User | null
-): { level: Level; world: World; role: Role; user: User } {
+): { map: MapRow; world: World; role: Role; user: User } {
 	if (!user) error(401, 'Not logged in');
-	const access = getLevelAccess(levelId, user.id);
-	if (!access) error(404, 'Level not found');
+	const access = getMapAccess(mapId, user.id);
+	if (!access) error(404, 'Map not found');
 	return { ...access, user };
 }
 

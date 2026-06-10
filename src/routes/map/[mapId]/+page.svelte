@@ -14,9 +14,9 @@
 	let unexplored = $state(false);
 	let loadError = $state('');
 
-	async function loadHexes(levelId: string) {
+	async function loadHexes(mapId: string) {
 		loadError = '';
-		const res = await fetch(`/api/levels/${levelId}/hexes`);
+		const res = await fetch(`/api/maps/${mapId}/hexes`);
 		if (res.ok) {
 			hexes = (await res.json()).hexes;
 		} else {
@@ -24,13 +24,13 @@
 		}
 	}
 
-	// reload everything when navigating between levels (portals)
+	// reload everything when navigating between maps (portals)
 	$effect(() => {
-		const levelId = data.level.id;
+		const mapId = data.map.id;
 		selected = null;
 		detail = null;
 		unexplored = false;
-		loadHexes(levelId);
+		loadHexes(mapId);
 	});
 
 	async function handleHexClick(q: number, r: number) {
@@ -49,7 +49,7 @@
 		}
 		detailLoading = true;
 		try {
-			const res = await fetch(`/api/levels/${data.level.id}/hex/${q}/${r}`);
+			const res = await fetch(`/api/maps/${data.map.id}/hex/${q}/${r}`);
 			if (res.ok) {
 				detail = await res.json();
 			} else if (res.status === 404) {
@@ -84,20 +84,16 @@
 	}
 </script>
 
-<svelte:head><title>{data.level.name} — {data.world.name}</title></svelte:head>
+<svelte:head><title>{data.map.name} — {data.world.name}</title></svelte:head>
 
 <div class="map-page">
 	<header class="toolbar">
 		<div class="crumbs">
 			<a href="/">Worlds</a>
 			<span class="sep">/</span>
-			{#if data.level.id === data.world.rootLevelId}
-				<strong>{data.world.name}</strong>
-			{:else}
-				<a href={`/level/${data.world.rootLevelId}`}>{data.world.name}</a>
-				<span class="sep">/</span>
-				<strong>{data.level.name}</strong>
-			{/if}
+			<a href={`/world/${data.world.id}`}>{data.world.name}</a>
+			<span class="sep">/</span>
+			<strong>{data.map.name}</strong>
 		</div>
 		<div class="toolbar-right">
 			<span class="role-badge">{data.role}</span>
@@ -112,9 +108,9 @@
 	{/if}
 
 	<div class="map-area">
-		{#key data.level.id}
+		{#key data.map.id}
 			<HexMap
-				level={data.level}
+				map={data.map}
 				focus={data.focus}
 				{hexes}
 				showUnrevealed={canSeeUnrevealed(data.role)}
@@ -131,7 +127,7 @@
 		{#if selected}
 			<aside class="panel">
 				<HexPanel
-					levelId={data.level.id}
+					mapId={data.map.id}
 					role={data.role}
 					q={selected.q}
 					r={selected.r}

@@ -1,10 +1,10 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
 	import { HexMapRenderer } from './renderer';
-	import type { HexView, LevelMeta } from '$lib/types';
+	import type { HexView, MapMeta } from '$lib/types';
 
 	let {
-		level,
+		map,
 		focus,
 		hexes,
 		showUnrevealed,
@@ -12,7 +12,7 @@
 		onHexClick,
 		onHexHover
 	}: {
-		level: LevelMeta;
+		map: MapMeta;
 		focus: { q: number; r: number };
 		hexes: HexView[];
 		showUnrevealed: boolean;
@@ -26,8 +26,8 @@
 
 	onMount(() => {
 		renderer = new HexMapRenderer(canvas, {
-			width: level.width,
-			height: level.height,
+			width: map.width,
+			height: map.height,
 			showUnrevealed,
 			onHexClick: (q, r) => onHexClick?.(q, r),
 			onHexHover: (hex) => onHexHover?.(hex)

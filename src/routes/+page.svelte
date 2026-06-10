@@ -35,8 +35,8 @@
 			<button>Create world</button>
 		</form>
 		<p class="muted">
-			Every world starts with a 100×100 hex level. You can add more levels (regions, cities,
-			other planes) from any hex on the map.
+			Every world starts with one 100×100 map. You can add more maps (regions, cities, other
+			planes) from any hex.
 		</p>
 	</div>
 </div>

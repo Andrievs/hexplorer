@@ -1,0 +1,107 @@
+import { error, json } from '@sveltejs/kit';
+import { and, eq } from 'drizzle-orm';
+import { db } from '$lib/server/db';
+import { hexes, hexLinks, maps, type Hex } from '$lib/server/db/schema';
+import { requireMapAccess, parseAxial } from '$lib/server/api';
+import { getMapAccess } from '$lib/server/worlds';
+import { canManageMaps } from '$lib/roles';
+import { inBounds } from '$lib/hex';
+import type { RequestHandler } from './$types';
+
+function getOrCreateHex(mapId: string, q: number, r: number): Hex {
+	const existing = db
+		.select()
+		.from(hexes)
+		.where(and(eq(hexes.mapId, mapId), eq(hexes.q, q), eq(hexes.r, r)))
+		.get();
+	if (existing) return existing;
+	const now = new Date();
+	const id = crypto.randomUUID();
+	db.insert(hexes).values({ id, mapId, q, r, createdAt: now, updatedAt: now }).run();
+	return db.select().from(hexes).where(eq(hexes.id, id)).get()!;
+}
+
+// Create or replace the link on a hex. Either creates a brand-new map in the
+// same world, or points at an existing map the requester also manages (which
+// is how portals between worlds work).
+export const POST: RequestHandler = async ({ params, locals, request }) => {
+	const { map, world, role, user } = requireMapAccess(params.mapId, locals.user);
+	const { q, r } = parseAxial(params.q, params.r);
+	if (!canManageMaps(role)) error(403, 'Only the owner and GMs can create links');
+	if (!inBounds(q, r, map.width, map.height)) error(400, 'Hex is outside the map bounds');
+
+	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+	if (!body) error(400, 'Invalid JSON body');
+
+	const label =
+		body.label === undefined || body.label === null
+			? null
+			: typeof body.label === 'string' && body.label.length <= 80
+				? body.label || null
+				: undefined;
+	if (label === undefined) error(400, 'Invalid label');
+
+	let targetMapId: string;
+	let targetQ = 0;
+	let targetR = 0;
+
+	if (body.mode === 'create') {
+		const name = typeof body.name === 'string' ? body.name.trim() : '';
+		if (name.length < 1 || name.length > 80) error(400, 'Map name must be 1–80 characters');
+		const width = body.width === undefined ? 100 : Number(body.width);
+		const height = body.height === undefined ? 100 : Number(body.height);
+		if (
+			!Number.isInteger(width) ||
+			!Number.isInteger(height) ||
+			width < 1 ||
+			height < 1 ||
+			width > 500 ||
+			height > 500
+		) {
+			error(400, 'Map size must be between 1×1 and 500×500');
+		}
+		targetMapId = crypto.randomUUID();
+		db.insert(maps)
+			.values({ id: targetMapId, worldId: world.id, name, width, height, createdAt: new Date() })
+			.run();
+	} else if (body.mode === 'existing') {
+		if (typeof body.targetMapId !== 'string') error(400, 'Missing target map');
+		const target = getMapAccess(body.targetMapId, user.id);
+		if (!target || !canManageMaps(target.role)) {
+			error(403, 'You must be owner or GM of the target map');
+		}
+		targetMapId = target.map.id;
+		targetQ = Number(body.targetQ ?? 0);
+		targetR = Number(body.targetR ?? 0);
+		if (!Number.isInteger(targetQ) || !Number.isInteger(targetR)) {
+			error(400, 'Invalid target coordinates');
+		}
+		if (!inBounds(targetQ, targetR, target.map.width, target.map.height)) {
+			error(400, 'Target focus is outside the target map bounds');
+		}
+	} else {
+		error(400, 'mode must be "create" or "existing"');
+	}
+
+	const hex = getOrCreateHex(map.id, q, r);
+	db.delete(hexLinks).where(eq(hexLinks.hexId, hex.id)).run();
+	db.insert(hexLinks)
+		.values({ id: crypto.randomUUID(), hexId: hex.id, targetMapId, targetQ, targetR, label })
+		.run();
+
+	return json({ ok: true, targetMapId });
+};
+
+export const DELETE: RequestHandler = async ({ params, locals }) => {
+	const { map, role } = requireMapAccess(params.mapId, locals.user);
+	const { q, r } = parseAxial(params.q, params.r);
+	if (!canManageMaps(role)) error(403, 'Only the owner and GMs can remove links');
+
+	const hex = db
+		.select()
+		.from(hexes)
+		.where(and(eq(hexes.mapId, map.id), eq(hexes.q, q), eq(hexes.r, r)))
+		.get();
+	if (hex) db.delete(hexLinks).where(eq(hexLinks.hexId, hex.id)).run();
+	return json({ ok: true });
+};

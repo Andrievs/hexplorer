@@ -1,17 +1,17 @@
 CREATE TABLE `hex_links` (
 	`id` text PRIMARY KEY NOT NULL,
 	`hex_id` text NOT NULL,
-	`target_level_id` text NOT NULL,
+	`target_map_id` text NOT NULL,
 	`target_q` integer DEFAULT 0 NOT NULL,
 	`target_r` integer DEFAULT 0 NOT NULL,
 	`label` text,
 	FOREIGN KEY (`hex_id`) REFERENCES `hexes`(`id`) ON UPDATE no action ON DELETE cascade,
-	FOREIGN KEY (`target_level_id`) REFERENCES `levels`(`id`) ON UPDATE no action ON DELETE cascade
+	FOREIGN KEY (`target_map_id`) REFERENCES `maps`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
 CREATE TABLE `hexes` (
 	`id` text PRIMARY KEY NOT NULL,
-	`level_id` text NOT NULL,
+	`map_id` text NOT NULL,
 	`q` integer NOT NULL,
 	`r` integer NOT NULL,
 	`title` text,
@@ -22,12 +22,12 @@ CREATE TABLE `hexes` (
 	`revealed` integer DEFAULT false NOT NULL,
 	`created_at` integer NOT NULL,
 	`updated_at` integer NOT NULL,
-	FOREIGN KEY (`level_id`) REFERENCES `levels`(`id`) ON UPDATE no action ON DELETE cascade
+	FOREIGN KEY (`map_id`) REFERENCES `maps`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE UNIQUE INDEX `hexes_level_q_r` ON `hexes` (`level_id`,`q`,`r`);--> statement-breakpoint
-CREATE INDEX `hexes_level` ON `hexes` (`level_id`);--> statement-breakpoint
-CREATE TABLE `levels` (
+CREATE UNIQUE INDEX `hexes_map_q_r` ON `hexes` (`map_id`,`q`,`r`);--> statement-breakpoint
+CREATE INDEX `hexes_map` ON `hexes` (`map_id`);--> statement-breakpoint
+CREATE TABLE `maps` (
 	`id` text PRIMARY KEY NOT NULL,
 	`world_id` text NOT NULL,
 	`name` text NOT NULL,
@@ -80,7 +80,7 @@ CREATE TABLE `worlds` (
 	`id` text PRIMARY KEY NOT NULL,
 	`name` text NOT NULL,
 	`owner_id` text NOT NULL,
-	`root_level_id` text,
+	`start_map_id` text,
 	`created_at` integer NOT NULL,
 	FOREIGN KEY (`owner_id`) REFERENCES `users`(`id`) ON UPDATE no action ON DELETE no action
 );

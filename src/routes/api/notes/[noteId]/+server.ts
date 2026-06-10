@@ -1,7 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { hexes, levels, notes } from '$lib/server/db/schema';
+import { hexes, maps, notes } from '$lib/server/db/schema';
 import { getMembership } from '$lib/server/worlds';
 import { canManageMembers } from '$lib/roles';
 import type { RequestHandler } from './$types';
@@ -10,10 +10,10 @@ import type { RequestHandler } from './$types';
 export const DELETE: RequestHandler = async ({ params, locals }) => {
 	if (!locals.user) error(401, 'Not logged in');
 	const row = db
-		.select({ note: notes, worldId: levels.worldId })
+		.select({ note: notes, worldId: maps.worldId })
 		.from(notes)
 		.innerJoin(hexes, eq(notes.hexId, hexes.id))
-		.innerJoin(levels, eq(hexes.levelId, levels.id))
+		.innerJoin(maps, eq(hexes.mapId, maps.id))
 		.where(eq(notes.id, params.noteId))
 		.get();
 	if (!row) error(404, 'Note not found');

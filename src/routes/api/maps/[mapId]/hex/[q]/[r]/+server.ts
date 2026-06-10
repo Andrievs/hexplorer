@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import { and, eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { hexes, hexLinks, notes, users, type Hex } from '$lib/server/db/schema';
-import { requireLevelAccess, parseAxial } from '$lib/server/api';
+import { requireMapAccess, parseAxial } from '$lib/server/api';
 import {
 	canEditHexes,
 	canReveal,
@@ -15,11 +15,11 @@ import { isValidIcon } from '$lib/icons';
 import type { HexDetailView } from '$lib/types';
 import type { RequestHandler } from './$types';
 
-function getHexRow(levelId: string, q: number, r: number): Hex | undefined {
+function getHexRow(mapId: string, q: number, r: number): Hex | undefined {
 	return db
 		.select()
 		.from(hexes)
-		.where(and(eq(hexes.levelId, levelId), eq(hexes.q, q), eq(hexes.r, r)))
+		.where(and(eq(hexes.mapId, mapId), eq(hexes.q, q), eq(hexes.r, r)))
 		.get();
 }
 
@@ -56,7 +56,7 @@ function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, use
 		revealed: hex.revealed,
 		link: link
 			? {
-					targetLevelId: link.targetLevelId,
+					targetMapId: link.targetMapId,
 					targetQ: link.targetQ,
 					targetR: link.targetR,
 					label: link.label
@@ -78,9 +78,9 @@ function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, use
 }
 
 export const GET: RequestHandler = async ({ params, locals }) => {
-	const { level, role, user } = requireLevelAccess(params.levelId, locals.user);
+	const { map, role, user } = requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
-	const hex = getHexRow(level.id, q, r);
+	const hex = getHexRow(map.id, q, r);
 
 	if (!canSeeUnrevealed(role) && !hex?.revealed) {
 		error(404, 'Unexplored hex');
@@ -91,10 +91,10 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 // Upsert hex content. Only fields present in the body are changed, and each
 // privileged field is permission-checked separately.
 export const PUT: RequestHandler = async ({ params, locals, request }) => {
-	const { level, role, user } = requireLevelAccess(params.levelId, locals.user);
+	const { map, role, user } = requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
 	if (!canEditHexes(role)) error(403, 'Your role cannot edit hexes');
-	if (!inBounds(q, r, level.width, level.height)) error(400, 'Hex is outside the level bounds');
+	if (!inBounds(q, r, map.width, map.height)) error(400, 'Hex is outside the map bounds');
 
 	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
 	if (!body || typeof body !== 'object') error(400, 'Invalid JSON body');
@@ -136,7 +136,7 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 	}
 
 	const now = new Date();
-	const existing = getHexRow(level.id, q, r);
+	const existing = getHexRow(map.id, q, r);
 	if (existing) {
 		db.update(hexes)
 			.set({ ...patch, updatedAt: now })
@@ -146,7 +146,7 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 		db.insert(hexes)
 			.values({
 				id: crypto.randomUUID(),
-				levelId: level.id,
+				mapId: map.id,
 				q,
 				r,
 				createdAt: now,
@@ -156,5 +156,5 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 			.run();
 	}
 
-	return json(buildDetail(getHexRow(level.id, q, r), q, r, role, user.id));
+	return json(buildDetail(getHexRow(map.id, q, r), q, r, role, user.id));
 };

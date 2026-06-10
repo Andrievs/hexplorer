@@ -3,7 +3,7 @@
 	import {
 		canAddNotes,
 		canEditHexes,
-		canManageLevels,
+		canManageMaps,
 		canReveal,
 		canSeePrivateDesc,
 		type Role
@@ -12,7 +12,7 @@
 	import type { HexDetailView } from '$lib/types';
 
 	let {
-		levelId,
+		mapId,
 		role,
 		q,
 		r,
@@ -22,7 +22,7 @@
 		onUpdated,
 		onClose
 	}: {
-		levelId: string;
+		mapId: string;
 		role: Role;
 		q: number;
 		r: number;
@@ -61,11 +61,11 @@
 	let noteVis = $state<'public' | 'private'>('public');
 
 	let linkMode = $state<'closed' | 'create' | 'existing'>('closed');
-	let newLevelName = $state('');
-	let newLevelW = $state(100);
-	let newLevelH = $state(100);
-	let myLevels = $state<Array<{ worldId: string; worldName: string; levels: Array<{ id: string; name: string }> }>>([]);
-	let targetLevelId = $state('');
+	let newMapName = $state('');
+	let newMapW = $state(100);
+	let newMapH = $state(100);
+	let myMaps = $state<Array<{ worldId: string; worldName: string; maps: Array<{ id: string; name: string }> }>>([]);
+	let targetMapId = $state('');
 	let targetQ = $state(0);
 	let targetR = $state(0);
 
@@ -81,7 +81,7 @@
 		linkMode = 'closed';
 	});
 
-	const hexUrl = $derived(`/api/levels/${levelId}/hex/${q}/${r}`);
+	const hexUrl = $derived(`/api/maps/${mapId}/hex/${q}/${r}`);
 	const editor = $derived(canEditHexes(role));
 
 	async function call(path: string, init?: RequestInit): Promise<unknown | null> {
@@ -145,30 +145,30 @@
 
 	async function openExisting() {
 		linkMode = 'existing';
-		const data = (await call('/api/my-levels')) as { worlds: typeof myLevels } | null;
+		const data = (await call('/api/my-maps')) as { worlds: typeof myMaps } | null;
 		if (data) {
-			myLevels = data.worlds;
-			targetLevelId = myLevels[0]?.levels[0]?.id ?? '';
+			myMaps = data.worlds;
+			targetMapId = myMaps[0]?.maps[0]?.id ?? '';
 		}
 	}
 
-	async function createSubLevel() {
-		if (!newLevelName.trim()) return;
+	async function createSubMap() {
+		if (!newMapName.trim()) return;
 		const ok = await call(
 			`${hexUrl}/link`,
-			jsonInit('POST', { mode: 'create', name: newLevelName.trim(), width: newLevelW, height: newLevelH })
+			jsonInit('POST', { mode: 'create', name: newMapName.trim(), width: newMapW, height: newMapH })
 		);
 		if (ok) {
-			newLevelName = '';
+			newMapName = '';
 			await refresh();
 		}
 	}
 
 	async function linkExisting() {
-		if (!targetLevelId) return;
+		if (!targetMapId) return;
 		const ok = await call(
 			`${hexUrl}/link`,
-			jsonInit('POST', { mode: 'existing', targetLevelId, targetQ, targetR })
+			jsonInit('POST', { mode: 'existing', targetMapId, targetQ, targetR })
 		);
 		if (ok) await refresh();
 	}
@@ -180,7 +180,7 @@
 
 	function enterLink() {
 		if (!detail?.link) return;
-		goto(`/level/${detail.link.targetLevelId}?q=${detail.link.targetQ}&r=${detail.link.targetR}`);
+		goto(`/map/${detail.link.targetMapId}?q=${detail.link.targetQ}&r=${detail.link.targetR}`);
 	}
 
 	function formatTime(ms: number): string {
@@ -304,39 +304,39 @@
 			{#if detail.link}
 				<div class="link-row">
 					<button onclick={enterLink}>
-						Enter {detail.link.label ?? 'linked level'}
+						Enter {detail.link.label ?? 'linked map'}
 					</button>
-					{#if canManageLevels(role)}
+					{#if canManageMaps(role)}
 						<button class="danger small" onclick={removeLink}>Remove link</button>
 					{/if}
 				</div>
-			{:else if canManageLevels(role)}
+			{:else if canManageMaps(role)}
 				{#if linkMode === 'closed'}
 					<div class="link-row">
-						<button class="secondary small" onclick={() => (linkMode = 'create')}>New sub-level</button>
-						<button class="secondary small" onclick={openExisting}>Link existing level</button>
+						<button class="secondary small" onclick={() => (linkMode = 'create')}>New sub-map</button>
+						<button class="secondary small" onclick={openExisting}>Link existing map</button>
 					</div>
 				{:else if linkMode === 'create'}
 					<label>
-						New level name
-						<input bind:value={newLevelName} maxlength="80" placeholder="City of Brassgate" />
+						New map name
+						<input bind:value={newMapName} maxlength="80" placeholder="City of Brassgate" />
 					</label>
 					<div class="size-row">
-						<label>Width <input type="number" bind:value={newLevelW} min="1" max="500" /></label>
-						<label>Height <input type="number" bind:value={newLevelH} min="1" max="500" /></label>
+						<label>Width <input type="number" bind:value={newMapW} min="1" max="500" /></label>
+						<label>Height <input type="number" bind:value={newMapH} min="1" max="500" /></label>
 					</div>
 					<div class="link-row">
-						<button class="small" onclick={createSubLevel}>Create and link</button>
+						<button class="small" onclick={createSubMap}>Create and link</button>
 						<button class="secondary small" onclick={() => (linkMode = 'closed')}>Cancel</button>
 					</div>
 				{:else}
 					<label>
-						Target level
-						<select bind:value={targetLevelId}>
-							{#each myLevels as w (w.worldId)}
+						Target map
+						<select bind:value={targetMapId}>
+							{#each myMaps as w (w.worldId)}
 								<optgroup label={w.worldName}>
-									{#each w.levels as l (l.id)}
-										<option value={l.id}>{l.name}</option>
+									{#each w.maps as m (m.id)}
+										<option value={m.id}>{m.name}</option>
 									{/each}
 								</optgroup>
 							{/each}

@@ -5,7 +5,7 @@ import {
 	axialToOffset,
 	offsetToAxial,
 	inBounds,
-	levelBounds,
+	mapBounds,
 	axialsInRect
 } from '../src/lib/hex.ts';
 
@@ -42,7 +42,7 @@ for (const size of [8, 24, 64]) {
 }
 
 // 100x100 bounds: exactly 10000 hexes in bounds
-const b = levelBounds(100, 100);
+const b = mapBounds(100, 100);
 check('bounds shape', b.colMin === -50 && b.colMax === 49 && b.rowMin === -50 && b.rowMax === 49, b);
 let count = 0;
 for (let col = -55; col <= 55; col++) {
@@ -55,7 +55,7 @@ check('100x100 has 10000 hexes', count === 10000, count);
 check('center in bounds', inBounds(0, 0, 100, 100));
 
 // odd-sized level still works
-const b3 = levelBounds(3, 3);
+const b3 = mapBounds(3, 3);
 let count3 = 0;
 for (let col = -5; col <= 5; col++) {
 	for (let row = -5; row <= 5; row++) {

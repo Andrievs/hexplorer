@@ -6,7 +6,7 @@
 //  - the cloud (fog) hex is pre-rendered to an offscreen sprite once per
 //    zoom bucket and stamped with drawImage, not re-drawn path by path
 
-import { axialToPixel, inBounds, levelBounds, pixelToAxial, SQRT3, type Axial } from '$lib/hex';
+import { axialToPixel, inBounds, mapBounds, pixelToAxial, SQRT3, type Axial } from '$lib/hex';
 import { HEX_ICONS } from '$lib/icons';
 import type { HexView } from '$lib/types';
 
@@ -185,7 +185,7 @@ export class HexMapRenderer {
 	// ---- camera limits ----------------------------------------------------
 
 	private clampCamera() {
-		const b = levelBounds(this.opts.width, this.opts.height);
+		const b = mapBounds(this.opts.width, this.opts.height);
 		const margin = HEX_SIZE * 4;
 		const minX = b.colMin * HEX_SIZE * 1.5 - margin;
 		const maxX = b.colMax * HEX_SIZE * 1.5 + margin;
@@ -199,10 +199,10 @@ export class HexMapRenderer {
 	// below an absolute floor (small levels stop at 100%)
 	private minZoom(): number {
 		if (this.cssWidth === 0 || this.cssHeight === 0) return MIN_ZOOM;
-		const b = levelBounds(this.opts.width, this.opts.height);
-		const levelW = (b.colMax - b.colMin + 2) * HEX_SIZE * 1.5;
-		const levelH = (b.rowMax - b.rowMin + 2) * HEX_SIZE * SQRT3;
-		const fit = Math.min(this.cssWidth / levelW, this.cssHeight / levelH) * 0.95;
+		const b = mapBounds(this.opts.width, this.opts.height);
+		const mapW = (b.colMax - b.colMin + 2) * HEX_SIZE * 1.5;
+		const mapH = (b.rowMax - b.rowMin + 2) * HEX_SIZE * SQRT3;
+		const fit = Math.min(this.cssWidth / mapW, this.cssHeight / mapH) * 0.95;
 		return Math.min(1, Math.max(MIN_ZOOM, fit * 2));
 	}
 
@@ -359,7 +359,7 @@ export class HexMapRenderer {
 			// how many cells are on screen, so panning stays smooth
 			this.drawFogFar(tl, br);
 
-			const b = levelBounds(this.opts.width, this.opts.height);
+			const b = mapBounds(this.opts.width, this.opts.height);
 			const colLo = Math.max(b.colMin, Math.floor(tl.x / (HEX_SIZE * 1.5)) - 1);
 			const colHi = Math.min(b.colMax, Math.ceil(br.x / (HEX_SIZE * 1.5)) + 1);
 			const rowLo = Math.max(b.rowMin, Math.floor(tl.y / (HEX_SIZE * SQRT3)) - 1);
@@ -376,7 +376,7 @@ export class HexMapRenderer {
 			// axialsInRect math); unexplored cells accumulate into one path
 			// that gets a single pattern fill and grid stroke
 			const pad = HEX_SIZE;
-			const b = levelBounds(this.opts.width, this.opts.height);
+			const b = mapBounds(this.opts.width, this.opts.height);
 			const colLo = Math.max(b.colMin, Math.floor((tl.x - pad) / (HEX_SIZE * 1.5)) - 1);
 			const colHi = Math.min(b.colMax, Math.ceil((br.x + pad) / (HEX_SIZE * 1.5)) + 1);
 			const rowLo = Math.max(b.rowMin, Math.floor((tl.y - pad) / (HEX_SIZE * SQRT3)) - 1);
@@ -557,7 +557,7 @@ export class HexMapRenderer {
 	// down two pattern fills — clouds (fixed screen size) and the hex grid
 	private drawFogFar(tl: { x: number; y: number }, br: { x: number; y: number }) {
 		const ctx = this.ctx;
-		const b = levelBounds(this.opts.width, this.opts.height);
+		const b = mapBounds(this.opts.width, this.opts.height);
 		// world-space bounding box of the level, including hex corners and
 		// the odd-column vertical offset
 		const xMin = b.colMin * HEX_SIZE * 1.5 - HEX_SIZE;

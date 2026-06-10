@@ -25,7 +25,8 @@ export const worlds = sqliteTable('worlds', {
 	ownerId: text('owner_id')
 		.notNull()
 		.references(() => users.id),
-	rootLevelId: text('root_level_id'),
+	// the map shown when a world is opened without a specific map
+	startMapId: text('start_map_id'),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
 });
 
@@ -44,17 +45,19 @@ export const worldMembers = sqliteTable(
 	(t) => [uniqueIndex('world_members_world_user').on(t.worldId, t.userId)]
 );
 
-export const levels = sqliteTable('levels', {
+// A map is one hex grid within a world (a region, a city, another plane…).
+// Maps link to each other via hex_links, forming a graph, not a hierarchy.
+export const maps = sqliteTable('maps', {
 	id: text('id').primaryKey(),
 	worldId: text('world_id')
 		.notNull()
 		.references(() => worlds.id, { onDelete: 'cascade' }),
 	name: text('name').notNull(),
 	// grid bounds in offset columns/rows, centered on hex (0,0):
-	// a 100x100 level spans cols [-50, 49] and rows [-50, 49]
+	// a 100x100 map spans cols [-50, 49] and rows [-50, 49]
 	width: integer('width').notNull().default(100),
 	height: integer('height').notNull().default(100),
-	// where the camera starts when entering this level directly
+	// where the camera starts when entering this map directly
 	focusQ: integer('focus_q').notNull().default(0),
 	focusR: integer('focus_r').notNull().default(0),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
@@ -64,9 +67,9 @@ export const hexes = sqliteTable(
 	'hexes',
 	{
 		id: text('id').primaryKey(),
-		levelId: text('level_id')
+		mapId: text('map_id')
 			.notNull()
-			.references(() => levels.id, { onDelete: 'cascade' }),
+			.references(() => maps.id, { onDelete: 'cascade' }),
 		// axial coordinates; the third cube coordinate is always s = -q - r
 		q: integer('q').notNull(),
 		r: integer('r').notNull(),
@@ -80,8 +83,8 @@ export const hexes = sqliteTable(
 		updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull()
 	},
 	(t) => [
-		uniqueIndex('hexes_level_q_r').on(t.levelId, t.q, t.r),
-		index('hexes_level').on(t.levelId)
+		uniqueIndex('hexes_map_q_r').on(t.mapId, t.q, t.r),
+		index('hexes_map').on(t.mapId)
 	]
 );
 
@@ -90,9 +93,9 @@ export const hexLinks = sqliteTable('hex_links', {
 	hexId: text('hex_id')
 		.notNull()
 		.references(() => hexes.id, { onDelete: 'cascade' }),
-	targetLevelId: text('target_level_id')
+	targetMapId: text('target_map_id')
 		.notNull()
-		.references(() => levels.id, { onDelete: 'cascade' }),
+		.references(() => maps.id, { onDelete: 'cascade' }),
 	targetQ: integer('target_q').notNull().default(0),
 	targetR: integer('target_r').notNull().default(0),
 	label: text('label')
@@ -119,7 +122,8 @@ export const notes = sqliteTable(
 export type User = typeof users.$inferSelect;
 export type World = typeof worlds.$inferSelect;
 export type WorldMember = typeof worldMembers.$inferSelect;
-export type Level = typeof levels.$inferSelect;
+// "Map" is a JS builtin, so the row type is MapRow
+export type MapRow = typeof maps.$inferSelect;
 export type Hex = typeof hexes.$inferSelect;
 export type HexLink = typeof hexLinks.$inferSelect;
 export type Note = typeof notes.$inferSelect;

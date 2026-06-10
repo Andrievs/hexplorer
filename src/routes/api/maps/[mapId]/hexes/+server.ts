@@ -2,18 +2,18 @@ import { json } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { hexes, hexLinks } from '$lib/server/db/schema';
-import { requireLevelAccess } from '$lib/server/api';
+import { requireMapAccess } from '$lib/server/api';
 import { canSeeUnrevealed } from '$lib/roles';
 import type { HexView } from '$lib/types';
 import type { RequestHandler } from './$types';
 
-// All stored hexes of a level the requester is allowed to see. Hexes are
+// All stored hexes of a map the requester is allowed to see. Hexes are
 // sparse (only edited ones have rows), so this stays small; the renderer
 // culls to the viewport client-side.
 export const GET: RequestHandler = async ({ params, locals }) => {
-	const { level, role } = requireLevelAccess(params.levelId, locals.user);
+	const { map, role } = requireMapAccess(params.mapId, locals.user);
 
-	let rows = db.select().from(hexes).where(eq(hexes.levelId, level.id)).all();
+	let rows = db.select().from(hexes).where(eq(hexes.mapId, map.id)).all();
 	if (!canSeeUnrevealed(role)) {
 		rows = rows.filter((h) => h.revealed);
 	}
@@ -22,7 +22,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 		.select({ link: hexLinks })
 		.from(hexLinks)
 		.innerJoin(hexes, eq(hexLinks.hexId, hexes.id))
-		.where(eq(hexes.levelId, level.id))
+		.where(eq(hexes.mapId, map.id))
 		.all();
 	const linkByHex = new Map(links.map(({ link }) => [link.hexId, link]));
 
@@ -37,7 +37,7 @@ export const GET: RequestHandler = async ({ params, locals }) => {
 			revealed: h.revealed,
 			link: link
 				? {
-						targetLevelId: link.targetLevelId,
+						targetMapId: link.targetMapId,
 						targetQ: link.targetQ,
 						targetR: link.targetR,
 						label: link.label

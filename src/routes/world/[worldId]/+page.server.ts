@@ -1,14 +1,60 @@
-import { error, redirect } from '@sveltejs/kit';
+import { error, fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
-import { worlds } from '$lib/server/db/schema';
+import { maps, worlds } from '$lib/server/db/schema';
 import { getMembership } from '$lib/server/worlds';
-import type { PageServerLoad } from './$types';
+import { canManageMaps } from '$lib/roles';
+import type { Actions, PageServerLoad } from './$types';
+
+function requireWorld(worldId: string, userId: string | undefined) {
+	if (!userId) redirect(302, '/login');
+	const world = db.select().from(worlds).where(eq(worlds.id, worldId)).get();
+	const role = world ? getMembership(world.id, userId) : null;
+	if (!world || !role) error(404, 'World not found');
+	return { world, role };
+}
+
+// require a manager (owner/gm) AND that the map belongs to this world
+function requireManagedMap(worldId: string, userId: string | undefined, mapId: string) {
+	const { world, role } = requireWorld(worldId, userId);
+	if (!canManageMaps(role)) error(403, 'Only the owner and GMs can manage maps');
+	const map = db.select().from(maps).where(eq(maps.id, mapId)).get();
+	if (!map || map.worldId !== world.id) error(404, 'Map not found');
+	return { world, map };
+}
 
 export const load: PageServerLoad = async ({ params, locals }) => {
-	if (!locals.user) redirect(302, '/login');
-	const world = db.select().from(worlds).where(eq(worlds.id, params.worldId)).get();
-	const role = world ? getMembership(world.id, locals.user.id) : null;
-	if (!world || !role) error(404, 'World not found');
-	redirect(302, `/level/${world.rootLevelId}`);
+	const { world, role } = requireWorld(params.worldId, locals.user?.id);
+	const rows = db
+		.select({ id: maps.id, name: maps.name, width: maps.width, height: maps.height })
+		.from(maps)
+		.where(eq(maps.worldId, world.id))
+		.all();
+	return {
+		world: { id: world.id, name: world.name, startMapId: world.startMapId },
+		role,
+		maps: rows.map((m) => ({ ...m, isStart: m.id === world.startMapId }))
+	};
+};
+
+export const actions: Actions = {
+	rename: async ({ params, request, locals }) => {
+		const form = await request.formData();
+		const mapId = String(form.get('mapId') ?? '');
+		const name = String(form.get('name') ?? '').trim();
+		const { map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
+		if (name.length < 1 || name.length > 80) {
+			return fail(400, { error: 'Map name must be 1–80 characters.' });
+		}
+		db.update(maps).set({ name }).where(eq(maps.id, map.id)).run();
+		return { ok: true };
+	},
+
+	setStart: async ({ params, request, locals }) => {
+		const form = await request.formData();
+		const mapId = String(form.get('mapId') ?? '');
+		const { world, map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
+		db.update(worlds).set({ startMapId: map.id }).where(eq(worlds.id, world.id)).run();
+		return { ok: true };
+	}
 };

@@ -29,8 +29,9 @@ export function canManageMembers(role: Role): boolean {
 	return role === 'owner' || role === 'gm';
 }
 
-// Can create levels and hex links (portals / sub-levels).
-export function canManageLevels(role: Role): boolean {
+// Can create maps and hex links (portals / sub-maps) and rename/set the
+// starting map.
+export function canManageMaps(role: Role): boolean {
 	return role === 'owner' || role === 'gm';
 }
 

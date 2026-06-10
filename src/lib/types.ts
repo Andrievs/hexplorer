@@ -5,7 +5,7 @@
 import type { Role } from './roles';
 
 export interface HexLinkView {
-	targetLevelId: string;
+	targetMapId: string;
 	targetQ: number;
 	targetR: number;
 	label: string | null;
@@ -40,7 +40,7 @@ export interface HexDetailView extends HexView {
 	notes: NoteView[];
 }
 
-export interface LevelMeta {
+export interface MapMeta {
 	id: string;
 	worldId: string;
 	name: string;

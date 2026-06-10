@@ -52,8 +52,8 @@ export function hexCorners(q: number, r: number, size: number): Array<{ x: numbe
 	return corners;
 }
 
-// Levels are rectangular in "odd-q" offset coordinates (col, row) so that a
-// 100x100 level looks like a rectangle on screen. Hexes are stored in axial
+// Maps are rectangular in "odd-q" offset coordinates (col, row) so that a
+// 100x100 map looks like a rectangle on screen. Hexes are stored in axial
 // coordinates, so we convert to offset only for bounds checks.
 export function axialToOffset(q: number, r: number): { col: number; row: number } {
 	return { col: q, row: r + (q - (q & 1)) / 2 };
@@ -63,8 +63,8 @@ export function offsetToAxial(col: number, row: number): Axial {
 	return { q: col, r: row - (col - (col & 1)) / 2 };
 }
 
-// Bounds of a width x height level, centered on hex (0, 0).
-export function levelBounds(width: number, height: number) {
+// Bounds of a width x height map, centered on hex (0, 0).
+export function mapBounds(width: number, height: number) {
 	const colMin = -Math.floor(width / 2);
 	const rowMin = -Math.floor(height / 2);
 	return { colMin, colMax: colMin + width - 1, rowMin, rowMax: rowMin + height - 1 };
@@ -72,7 +72,7 @@ export function levelBounds(width: number, height: number) {
 
 export function inBounds(q: number, r: number, width: number, height: number): boolean {
 	const { col, row } = axialToOffset(q, r);
-	const b = levelBounds(width, height);
+	const b = mapBounds(width, height);
 	return col >= b.colMin && col <= b.colMax && row >= b.rowMin && row <= b.rowMax;
 }
 
@@ -88,7 +88,7 @@ export function axialsInRect(
 	width: number,
 	height: number
 ): Axial[] {
-	const b = levelBounds(width, height);
+	const b = mapBounds(width, height);
 	const colLo = Math.max(b.colMin, Math.floor(x0 / (size * 1.5)) - 1);
 	const colHi = Math.min(b.colMax, Math.ceil(x1 / (size * 1.5)) + 1);
 	const rowH = size * SQRT3;
