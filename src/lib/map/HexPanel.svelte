@@ -62,8 +62,8 @@
 
 	let linkMode = $state<'closed' | 'create' | 'existing'>('closed');
 	let newMapName = $state('');
-	let newMapW = $state(100);
-	let newMapH = $state(100);
+	let newMapW = $state(30);
+	let newMapH = $state(30);
 	let myMaps = $state<Array<{ worldId: string; worldName: string; maps: Array<{ id: string; name: string }> }>>([]);
 	let targetMapId = $state('');
 	let targetQ = $state(0);

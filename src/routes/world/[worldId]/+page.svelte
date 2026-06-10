@@ -7,6 +7,13 @@
 	const manager = $derived(canManageMaps(data.role));
 	// which map row is currently showing its rename input
 	let renaming = $state<string | null>(null);
+
+	let createDialog = $state<HTMLDialogElement>();
+	let createError = $state('');
+	function openCreate() {
+		createError = '';
+		createDialog?.showModal();
+	}
 </script>
 
 <svelte:head><title>{data.world.name} — Hexplorer</title></svelte:head>
@@ -75,25 +82,41 @@
 	</ul>
 
 	{#if manager}
-		<div class="card new-map">
-			<h2>New map</h2>
-			<form method="POST" action="?/create" use:enhance>
+		<button class="secondary new-map-btn" onclick={openCreate}>+ New map</button>
+
+		<dialog bind:this={createDialog} class="map-dialog">
+			<form
+				method="POST"
+				action="?/create"
+				use:enhance={() => {
+					return async ({ result, update }) => {
+						if (result.type === 'success') {
+							createDialog?.close();
+							await update({ reset: true });
+						} else if (result.type === 'failure') {
+							createError = (result.data as { error?: string })?.error ?? 'Could not create the map.';
+						}
+					};
+				}}
+			>
+				<h2>New map</h2>
+				{#if createError}
+					<p class="error">{createError}</p>
+				{/if}
 				<label>
 					Name
 					<input name="name" required maxlength="80" placeholder="The Sunless Citadel" />
 				</label>
 				<div class="size-row">
-					<label>Width <input type="number" name="width" value="100" min="1" max="500" /></label>
-					<label>Height <input type="number" name="height" value="100" min="1" max="500" /></label>
+					<label>Width <input type="number" name="width" value="30" min="1" max="500" /></label>
+					<label>Height <input type="number" name="height" value="30" min="1" max="500" /></label>
 				</div>
-				<button>Create map</button>
+				<div class="dialog-actions">
+					<button type="button" class="secondary" onclick={() => createDialog?.close()}>Cancel</button>
+					<button>Create map</button>
+				</div>
 			</form>
-			<p class="muted">
-				A standalone map. Link to it from a hex's Travel panel to make it reachable in play, or
-				set it as the starting map above. You can also branch a new map straight from a hex with
-				“New sub-map”.
-			</p>
-		</div>
+		</dialog>
 	{/if}
 </div>
 
@@ -184,13 +207,32 @@
 		font-size: 14px;
 	}
 
-	.new-map {
-		margin-top: 24px;
-		max-width: 420px;
+	.new-map-btn {
+		margin-top: 16px;
 	}
 
-	.new-map h2 {
-		margin-top: 0;
+	.map-dialog {
+		background: var(--panel);
+		color: var(--text);
+		border: 1px solid var(--border);
+		border-radius: 12px;
+		padding: 20px;
+		width: min(380px, 92vw);
+	}
+
+	.map-dialog::backdrop {
+		background: rgba(0, 0, 0, 0.5);
+	}
+
+	.map-dialog h2 {
+		margin: 0 0 12px;
+	}
+
+	.dialog-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 8px;
 	}
 
 	.size-row {
