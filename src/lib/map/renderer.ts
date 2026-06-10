@@ -7,6 +7,7 @@
 //    zoom bucket and stamped with drawImage, not re-drawn path by path
 
 import {
+	axialToOffset,
 	axialToPixel,
 	axialsInRect,
 	hexCorners,
@@ -32,6 +33,10 @@ const MIN_ZOOM = 0.25; // hard floor; the real limit scales with the level size
 const MAX_ZOOM = 4;
 const ICON_MIN_PX = 13; // smallest on-screen hex radius that still draws icons
 const TITLE_MIN_PX = 22;
+// below this on-screen hex radius the renderer switches to "far mode": fog
+// and grid become two flat pattern fills and only stored hexes are iterated,
+// so panning cost no longer grows with how many cells are visible
+const FOG_DETAIL_MIN_PX = 22;
 const FOG_TILE = 512; // world units covered by one cloud tile
 const FOG_OVERSAMPLE = 2; // tile pixels per world unit, for sharpness
 
@@ -88,6 +93,12 @@ export class HexMapRenderer {
 
 	// seamless cloud tile, rendered once and pattern-filled over the fog
 	private fogPattern: CanvasPattern | null = null;
+	// far-mode hex grid tile, rebuilt when the zoom bucket changes
+	private gridPattern: CanvasPattern | null = null;
+	private gridPatternZoom = 0;
+	private gridPatternDpr = 0;
+	private gridTileW = 0;
+	private gridTileH = 0;
 
 	private resizeObserver: ResizeObserver;
 
@@ -330,16 +341,6 @@ export class HexMapRenderer {
 		// world-space rectangle currently on screen
 		const tl = this.screenToWorld(0, 0);
 		const br = this.screenToWorld(this.cssWidth, this.cssHeight);
-		const pad = HEX_SIZE;
-		const visible = axialsInRect(
-			tl.x - pad,
-			tl.y - pad,
-			br.x + pad,
-			br.y + pad,
-			HEX_SIZE,
-			this.opts.width,
-			this.opts.height
-		);
 
 		const screenHexR = HEX_SIZE * this.zoom;
 		const drawIcons = screenHexR >= ICON_MIN_PX;
@@ -348,88 +349,66 @@ export class HexMapRenderer {
 		// border — otherwise neighbouring strokes and the selection outline
 		// paint over the text
 		const titles: Array<{ x: number; y: number; text: string; hasIcon: boolean }> = [];
-		// all unexplored hexes accumulate into one path, then get a single
-		// pattern fill (the tessellating cloud) and one grid stroke
-		const fogPath = new Path2D();
-		let fogCount = 0;
 
-		// pass 1: hex bodies
-		for (const { q, r } of visible) {
-			const hex = this.hexByKey.get(hexKey(q, r));
-			const center = axialToPixel(q, r, HEX_SIZE);
-			const s = this.worldToScreen(center.x, center.y);
+		if (screenHexR < FOG_DETAIL_MIN_PX) {
+			// far mode: fog and grid are two flat pattern fills, then only the
+			// stored hexes are drawn on top — per-frame cost is independent of
+			// how many cells are on screen, so panning stays smooth
+			this.drawFogFar(tl, br);
 
-			if (!hex) {
-				this.addHexToPath(fogPath, q, r);
-				fogCount++;
-				continue;
+			const b = levelBounds(this.opts.width, this.opts.height);
+			const colLo = Math.max(b.colMin, Math.floor(tl.x / (HEX_SIZE * 1.5)) - 1);
+			const colHi = Math.min(b.colMax, Math.ceil(br.x / (HEX_SIZE * 1.5)) + 1);
+			const rowLo = Math.max(b.rowMin, Math.floor(tl.y / (HEX_SIZE * SQRT3)) - 1);
+			const rowHi = Math.min(b.rowMax, Math.ceil(br.y / (HEX_SIZE * SQRT3)) + 1);
+			for (const hex of this.hexByKey.values()) {
+				const o = axialToOffset(hex.q, hex.r);
+				if (o.col < colLo || o.col > colHi || o.row < rowLo || o.row > rowHi) continue;
+				this.drawContentHex(hex, screenHexR, drawIcons, drawTitles, titles);
 			}
-
-			this.tracePolygon(q, r);
-			ctx.fillStyle = hex.color ?? COLORS.defaultFill;
-			ctx.fill();
-			ctx.strokeStyle = COLORS.stroke;
-			ctx.lineWidth = Math.max(1, this.zoom);
-			ctx.stroke();
-
-			if (drawIcons && hex.icon) {
-				const p = iconPath(hex.icon);
-				if (p) {
-					ctx.save();
-					// icon paths live in a 24x24 box; center and scale to the hex
-					const iconScale = (screenHexR * 1.1) / 24;
-					ctx.translate(s.x - 12 * iconScale, s.y - 12 * iconScale - (drawTitles ? screenHexR * 0.12 : 0));
-					ctx.scale(iconScale, iconScale);
-					ctx.strokeStyle = this.iconColor(hex.color);
-					ctx.lineWidth = 1.7;
-					ctx.lineCap = 'round';
-					ctx.lineJoin = 'round';
-					ctx.stroke(p);
-					ctx.restore();
+		} else {
+			// near mode: walk every visible cell; unexplored cells accumulate
+			// into one path that gets a single pattern fill and grid stroke
+			const pad = HEX_SIZE;
+			const visible = axialsInRect(
+				tl.x - pad,
+				tl.y - pad,
+				br.x + pad,
+				br.y + pad,
+				HEX_SIZE,
+				this.opts.width,
+				this.opts.height
+			);
+			const fogPath = new Path2D();
+			let fogCount = 0;
+			for (const { q, r } of visible) {
+				const hex = this.hexByKey.get(hexKey(q, r));
+				if (!hex) {
+					this.addHexToPath(fogPath, q, r);
+					fogCount++;
+					continue;
 				}
+				this.drawContentHex(hex, screenHexR, drawIcons, drawTitles, titles);
 			}
 
-			if (drawTitles && hex.title) {
-				titles.push({ x: s.x, y: s.y, text: hex.title, hasIcon: !!hex.icon });
+			if (fogCount > 0) {
+				const pattern = this.getFogPattern();
+				if (pattern) {
+					// the fog pans with the map but does not scale with zoom —
+					// clouds keep their on-screen size at every zoom level
+					const origin = this.worldToScreen(0, 0);
+					const s = 1 / FOG_OVERSAMPLE;
+					pattern.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
+					ctx.fillStyle = pattern;
+					ctx.fill(fogPath);
+				} else {
+					ctx.fillStyle = COLORS.cloudBase;
+					ctx.fill(fogPath);
+				}
+				ctx.strokeStyle = COLORS.fogGrid;
+				ctx.lineWidth = Math.max(1, this.zoom * 0.8);
+				ctx.stroke(fogPath);
 			}
-
-			// link indicator: small ring in the top-right corner
-			if (hex.link && screenHexR >= ICON_MIN_PX) {
-				ctx.beginPath();
-				ctx.arc(s.x + screenHexR * 0.52, s.y - screenHexR * 0.52, screenHexR * 0.16, 0, Math.PI * 2);
-				ctx.strokeStyle = COLORS.link;
-				ctx.lineWidth = Math.max(1.5, screenHexR * 0.06);
-				ctx.stroke();
-			}
-
-			// GM view: hex exists but players still see fog — drape a veil
-			if (this.opts.showUnrevealed && !hex.revealed) {
-				this.tracePolygon(q, r);
-				ctx.fillStyle = 'rgba(160, 170, 200, 0.22)';
-				ctx.fill();
-			}
-		}
-
-		// fog: one tessellating pattern fill across all unexplored hexes,
-		// anchored in world space so it pans and zooms with the map, with the
-		// empty hex grid stroked on top
-		if (fogCount > 0) {
-			const pattern = this.getFogPattern();
-			if (pattern) {
-				// the fog pans with the map but does not scale with zoom —
-				// clouds keep their on-screen size at every zoom level
-				const origin = this.worldToScreen(0, 0);
-				const s = 1 / FOG_OVERSAMPLE;
-				pattern.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
-				ctx.fillStyle = pattern;
-				ctx.fill(fogPath);
-			} else {
-				ctx.fillStyle = COLORS.cloudBase;
-				ctx.fill(fogPath);
-			}
-			ctx.strokeStyle = COLORS.fogGrid;
-			ctx.lineWidth = Math.max(1, this.zoom * 0.8);
-			ctx.stroke(fogPath);
 		}
 
 		// pass 2: hover and selection outlines above the hex borders
@@ -498,6 +477,158 @@ export class HexMapRenderer {
 		const n = parseInt(fill.slice(1), 16);
 		const lum = 0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
 		return lum > 140 ? 'rgba(20, 22, 30, 0.85)' : COLORS.icon;
+	}
+
+	// one hex with data: fill, border, icon, link ring, GM veil; titles are
+	// collected by the caller and drawn last
+	private drawContentHex(
+		hex: HexView,
+		screenHexR: number,
+		drawIcons: boolean,
+		drawTitles: boolean,
+		titles: Array<{ x: number; y: number; text: string; hasIcon: boolean }>
+	) {
+		const ctx = this.ctx;
+		const center = axialToPixel(hex.q, hex.r, HEX_SIZE);
+		const s = this.worldToScreen(center.x, center.y);
+
+		this.tracePolygon(hex.q, hex.r);
+		ctx.fillStyle = hex.color ?? COLORS.defaultFill;
+		ctx.fill();
+		ctx.strokeStyle = COLORS.stroke;
+		ctx.lineWidth = Math.max(1, this.zoom);
+		ctx.stroke();
+
+		if (drawIcons && hex.icon) {
+			const p = iconPath(hex.icon);
+			if (p) {
+				ctx.save();
+				// icon paths live in a 24x24 box; center and scale to the hex
+				const iconScale = (screenHexR * 1.1) / 24;
+				ctx.translate(s.x - 12 * iconScale, s.y - 12 * iconScale - (drawTitles ? screenHexR * 0.12 : 0));
+				ctx.scale(iconScale, iconScale);
+				ctx.strokeStyle = this.iconColor(hex.color);
+				ctx.lineWidth = 1.7;
+				ctx.lineCap = 'round';
+				ctx.lineJoin = 'round';
+				ctx.stroke(p);
+				ctx.restore();
+			}
+		}
+
+		if (drawTitles && hex.title) {
+			titles.push({ x: s.x, y: s.y, text: hex.title, hasIcon: !!hex.icon });
+		}
+
+		// link indicator: small ring in the top-right corner
+		if (hex.link && screenHexR >= ICON_MIN_PX) {
+			ctx.beginPath();
+			ctx.arc(s.x + screenHexR * 0.52, s.y - screenHexR * 0.52, screenHexR * 0.16, 0, Math.PI * 2);
+			ctx.strokeStyle = COLORS.link;
+			ctx.lineWidth = Math.max(1.5, screenHexR * 0.06);
+			ctx.stroke();
+		}
+
+		// GM view: hex exists but players still see fog — drape a veil
+		if (this.opts.showUnrevealed && !hex.revealed) {
+			this.tracePolygon(hex.q, hex.r);
+			ctx.fillStyle = 'rgba(160, 170, 200, 0.22)';
+			ctx.fill();
+		}
+	}
+
+	// far mode: clip the viewport to the level's world rectangle and lay
+	// down two pattern fills — clouds (fixed screen size) and the hex grid
+	private drawFogFar(tl: { x: number; y: number }, br: { x: number; y: number }) {
+		const ctx = this.ctx;
+		const b = levelBounds(this.opts.width, this.opts.height);
+		// world-space bounding box of the level, including hex corners and
+		// the odd-column vertical offset
+		const xMin = b.colMin * HEX_SIZE * 1.5 - HEX_SIZE;
+		const xMax = b.colMax * HEX_SIZE * 1.5 + HEX_SIZE;
+		const yMin = b.rowMin * HEX_SIZE * SQRT3 - (HEX_SIZE * SQRT3) / 2;
+		const yMax = (b.rowMax + 1) * HEX_SIZE * SQRT3;
+
+		const x0 = Math.max(xMin, tl.x);
+		const y0 = Math.max(yMin, tl.y);
+		const x1 = Math.min(xMax, br.x);
+		const y1 = Math.min(yMax, br.y);
+		if (x0 >= x1 || y0 >= y1) return;
+
+		const p0 = this.worldToScreen(x0, y0);
+		const p1 = this.worldToScreen(x1, y1);
+		const origin = this.worldToScreen(0, 0);
+
+		const cloud = this.getFogPattern();
+		if (cloud) {
+			const s = 1 / FOG_OVERSAMPLE;
+			cloud.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
+			ctx.fillStyle = cloud;
+		} else {
+			ctx.fillStyle = COLORS.cloudBase;
+		}
+		ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+
+		const grid = this.getGridPattern();
+		if (grid) {
+			// stretch the bucketed tile to the exact current zoom so the grid
+			// stays aligned with hex positions across the whole viewport
+			const sx = (HEX_SIZE * 3 * this.zoom) / this.gridTileW;
+			const sy = (HEX_SIZE * SQRT3 * this.zoom) / this.gridTileH;
+			grid.setTransform(new DOMMatrix([sx, 0, 0, sy, origin.x, origin.y]));
+			ctx.fillStyle = grid;
+			ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+		}
+	}
+
+	// one lattice period of hex grid lines (two columns), stroked into a
+	// small tile and repeated as a pattern. Rebuilt only when the zoom
+	// bucket or device pixel ratio changes.
+	private getGridPattern(): CanvasPattern | null {
+		const bucket = Math.max(0.02, Math.round(this.zoom * 50) / 50);
+		if (this.gridPattern && this.gridPatternZoom === bucket && this.gridPatternDpr === this.dpr) {
+			return this.gridPattern;
+		}
+
+		const periodW = HEX_SIZE * 3;
+		const periodH = HEX_SIZE * SQRT3;
+		const w = Math.max(2, Math.round(periodW * bucket * this.dpr));
+		const h = Math.max(2, Math.round(periodH * bucket * this.dpr));
+		const tile = document.createElement('canvas');
+		tile.width = w;
+		tile.height = h;
+		const g = tile.getContext('2d');
+		if (!g) return null;
+		// draw in world units, scaled so the tile spans exactly one period
+		g.scale(w / periodW, h / periodH);
+		g.strokeStyle = COLORS.fogGrid;
+		// the tile is displayed scaled by ~zoom, so pre-divide to land at the
+		// same on-screen width the near-mode grid stroke uses
+		g.lineWidth = Math.max(1, this.zoom * 0.8) / this.zoom;
+
+		for (let col = -1; col <= 2; col++) {
+			for (let row = -1; row <= 1; row++) {
+				const cx = col * HEX_SIZE * 1.5;
+				const cy = row * HEX_SIZE * SQRT3 + (((col % 2) + 2) % 2) * ((HEX_SIZE * SQRT3) / 2);
+				g.beginPath();
+				for (let i = 0; i < 6; i++) {
+					const a = (Math.PI / 3) * i;
+					const x = cx + HEX_SIZE * Math.cos(a);
+					const y = cy + HEX_SIZE * Math.sin(a);
+					if (i === 0) g.moveTo(x, y);
+					else g.lineTo(x, y);
+				}
+				g.closePath();
+				g.stroke();
+			}
+		}
+
+		this.gridPattern = this.ctx.createPattern(tile, 'repeat');
+		this.gridPatternZoom = bucket;
+		this.gridPatternDpr = this.dpr;
+		this.gridTileW = w;
+		this.gridTileH = h;
+		return this.gridPattern;
 	}
 
 	// like tracePolygon, but appends into a shared Path2D
