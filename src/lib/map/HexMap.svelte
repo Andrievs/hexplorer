@@ -40,7 +40,9 @@
 	});
 
 	$effect(() => {
-		renderer?.setHexes(hexes);
+		// snapshot strips the $state proxy so the renderer's per-frame
+		// property reads don't go through proxy traps
+		renderer?.setHexes($state.snapshot(hexes));
 	});
 
 	$effect(() => {

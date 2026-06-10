@@ -6,17 +6,7 @@
 //  - the cloud (fog) hex is pre-rendered to an offscreen sprite once per
 //    zoom bucket and stamped with drawImage, not re-drawn path by path
 
-import {
-	axialToOffset,
-	axialToPixel,
-	axialsInRect,
-	hexCorners,
-	inBounds,
-	levelBounds,
-	pixelToAxial,
-	SQRT3,
-	type Axial
-} from '$lib/hex';
+import { axialToPixel, inBounds, levelBounds, pixelToAxial, SQRT3, type Axial } from '$lib/hex';
 import { HEX_ICONS } from '$lib/icons';
 import type { HexView } from '$lib/types';
 
@@ -66,8 +56,19 @@ function iconPath(name: string): Path2D | null {
 	return p;
 }
 
-function hexKey(q: number, r: number): string {
-	return `${q},${r}`;
+// numeric map key — avoids allocating a string per cell per frame.
+// Safe while |r| < 4096, far beyond the 500-hex level size cap.
+function hexKey(q: number, r: number): number {
+	return q * 8192 + r;
+}
+
+// hex corner offsets from the center, precomputed so the per-frame path
+// building allocates nothing
+const CORNER_DX: number[] = [];
+const CORNER_DY: number[] = [];
+for (let i = 0; i < 6; i++) {
+	CORNER_DX.push(HEX_SIZE * Math.cos((Math.PI / 3) * i));
+	CORNER_DY.push(HEX_SIZE * Math.sin((Math.PI / 3) * i));
 }
 
 export class HexMapRenderer {
@@ -75,7 +76,7 @@ export class HexMapRenderer {
 	private ctx: CanvasRenderingContext2D;
 	private opts: RendererOptions;
 
-	private hexByKey = new Map<string, HexView>();
+	private hexByKey = new Map<number, HexView>();
 	private selected: { q: number; r: number } | null = null;
 	private hovered: Axial | null = null;
 
@@ -93,6 +94,8 @@ export class HexMapRenderer {
 
 	// seamless cloud tile, rendered once and pattern-filled over the fog
 	private fogPattern: CanvasPattern | null = null;
+	// scratch matrix for pattern transforms, reused to avoid per-frame allocs
+	private patternMatrix = new DOMMatrix();
 	// far-mode hex grid tile, rebuilt when the zoom bucket changes
 	private gridPattern: CanvasPattern | null = null;
 	private gridPatternZoom = 0;
@@ -362,33 +365,38 @@ export class HexMapRenderer {
 			const rowLo = Math.max(b.rowMin, Math.floor(tl.y / (HEX_SIZE * SQRT3)) - 1);
 			const rowHi = Math.min(b.rowMax, Math.ceil(br.y / (HEX_SIZE * SQRT3)) + 1);
 			for (const hex of this.hexByKey.values()) {
-				const o = axialToOffset(hex.q, hex.r);
-				if (o.col < colLo || o.col > colHi || o.row < rowLo || o.row > rowHi) continue;
+				// inline axialToOffset, allocation-free
+				const col = hex.q;
+				const row = hex.r + (hex.q - (hex.q & 1)) / 2;
+				if (col < colLo || col > colHi || row < rowLo || row > rowHi) continue;
 				this.drawContentHex(hex, screenHexR, drawIcons, drawTitles, titles);
 			}
 		} else {
-			// near mode: walk every visible cell; unexplored cells accumulate
-			// into one path that gets a single pattern fill and grid stroke
+			// near mode: walk every visible cell (allocation-free, mirrors the
+			// axialsInRect math); unexplored cells accumulate into one path
+			// that gets a single pattern fill and grid stroke
 			const pad = HEX_SIZE;
-			const visible = axialsInRect(
-				tl.x - pad,
-				tl.y - pad,
-				br.x + pad,
-				br.y + pad,
-				HEX_SIZE,
-				this.opts.width,
-				this.opts.height
-			);
+			const b = levelBounds(this.opts.width, this.opts.height);
+			const colLo = Math.max(b.colMin, Math.floor((tl.x - pad) / (HEX_SIZE * 1.5)) - 1);
+			const colHi = Math.min(b.colMax, Math.ceil((br.x + pad) / (HEX_SIZE * 1.5)) + 1);
+			const rowLo = Math.max(b.rowMin, Math.floor((tl.y - pad) / (HEX_SIZE * SQRT3)) - 1);
+			const rowHi = Math.min(b.rowMax, Math.ceil((br.y + pad) / (HEX_SIZE * SQRT3)) + 1);
+
 			const fogPath = new Path2D();
 			let fogCount = 0;
-			for (const { q, r } of visible) {
-				const hex = this.hexByKey.get(hexKey(q, r));
-				if (!hex) {
-					this.addHexToPath(fogPath, q, r);
-					fogCount++;
-					continue;
+			for (let col = colLo; col <= colHi; col++) {
+				const rOff = (col - (col & 1)) / 2;
+				for (let row = rowLo; row <= rowHi; row++) {
+					const q = col;
+					const r = row - rOff;
+					const hex = this.hexByKey.get(hexKey(q, r));
+					if (!hex) {
+						this.addHexToPath(fogPath, q, r);
+						fogCount++;
+						continue;
+					}
+					this.drawContentHex(hex, screenHexR, drawIcons, drawTitles, titles);
 				}
-				this.drawContentHex(hex, screenHexR, drawIcons, drawTitles, titles);
 			}
 
 			if (fogCount > 0) {
@@ -398,7 +406,7 @@ export class HexMapRenderer {
 					// clouds keep their on-screen size at every zoom level
 					const origin = this.worldToScreen(0, 0);
 					const s = 1 / FOG_OVERSAMPLE;
-					pattern.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
+					pattern.setTransform(this.setMatrix(s, s, origin.x, origin.y));
 					ctx.fillStyle = pattern;
 					ctx.fill(fogPath);
 				} else {
@@ -449,13 +457,16 @@ export class HexMapRenderer {
 
 	private tracePolygon(q: number, r: number) {
 		const ctx = this.ctx;
-		const corners = hexCorners(q, r, HEX_SIZE);
+		const k = this.zoom;
+		const ox = this.cssWidth / 2 - this.camX * k;
+		const oy = this.cssHeight / 2 - this.camY * k;
+		const cx = HEX_SIZE * 1.5 * q;
+		const cy = HEX_SIZE * (SQRT3 * 0.5 * q + SQRT3 * r);
 		ctx.beginPath();
-		corners.forEach((c, i) => {
-			const s = this.worldToScreen(c.x, c.y);
-			if (i === 0) ctx.moveTo(s.x, s.y);
-			else ctx.lineTo(s.x, s.y);
-		});
+		ctx.moveTo((cx + CORNER_DX[0]) * k + ox, (cy + CORNER_DY[0]) * k + oy);
+		for (let i = 1; i < 6; i++) {
+			ctx.lineTo((cx + CORNER_DX[i]) * k + ox, (cy + CORNER_DY[i]) * k + oy);
+		}
 		ctx.closePath();
 	}
 
@@ -489,8 +500,13 @@ export class HexMapRenderer {
 		titles: Array<{ x: number; y: number; text: string; hasIcon: boolean }>
 	) {
 		const ctx = this.ctx;
-		const center = axialToPixel(hex.q, hex.r, HEX_SIZE);
-		const s = this.worldToScreen(center.x, center.y);
+		// inline center transform, allocation-free
+		const k = this.zoom;
+		const sx = HEX_SIZE * 1.5 * hex.q * k + (this.cssWidth / 2 - this.camX * k);
+		const sy =
+			HEX_SIZE * (SQRT3 * 0.5 * hex.q + SQRT3 * hex.r) * k +
+			(this.cssHeight / 2 - this.camY * k);
+		const s = { x: sx, y: sy };
 
 		this.tracePolygon(hex.q, hex.r);
 		ctx.fillStyle = hex.color ?? COLORS.defaultFill;
@@ -562,7 +578,7 @@ export class HexMapRenderer {
 		const cloud = this.getFogPattern();
 		if (cloud) {
 			const s = 1 / FOG_OVERSAMPLE;
-			cloud.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
+			cloud.setTransform(this.setMatrix(s, s, origin.x, origin.y));
 			ctx.fillStyle = cloud;
 		} else {
 			ctx.fillStyle = COLORS.cloudBase;
@@ -575,10 +591,23 @@ export class HexMapRenderer {
 			// stays aligned with hex positions across the whole viewport
 			const sx = (HEX_SIZE * 3 * this.zoom) / this.gridTileW;
 			const sy = (HEX_SIZE * SQRT3 * this.zoom) / this.gridTileH;
-			grid.setTransform(new DOMMatrix([sx, 0, 0, sy, origin.x, origin.y]));
+			grid.setTransform(this.setMatrix(sx, sy, origin.x, origin.y));
 			ctx.fillStyle = grid;
 			ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
 		}
+	}
+
+	// setTransform copies the values out, so one scratch matrix serves every
+	// pattern in the frame
+	private setMatrix(a: number, d: number, e: number, f: number): DOMMatrix {
+		const m = this.patternMatrix;
+		m.a = a;
+		m.b = 0;
+		m.c = 0;
+		m.d = d;
+		m.e = e;
+		m.f = f;
+		return m;
 	}
 
 	// one lattice period of hex grid lines (two columns), stroked into a
@@ -633,12 +662,15 @@ export class HexMapRenderer {
 
 	// like tracePolygon, but appends into a shared Path2D
 	private addHexToPath(path: Path2D, q: number, r: number) {
-		const corners = hexCorners(q, r, HEX_SIZE);
-		corners.forEach((c, i) => {
-			const s = this.worldToScreen(c.x, c.y);
-			if (i === 0) path.moveTo(s.x, s.y);
-			else path.lineTo(s.x, s.y);
-		});
+		const k = this.zoom;
+		const ox = this.cssWidth / 2 - this.camX * k;
+		const oy = this.cssHeight / 2 - this.camY * k;
+		const cx = HEX_SIZE * 1.5 * q;
+		const cy = HEX_SIZE * (SQRT3 * 0.5 * q + SQRT3 * r);
+		path.moveTo((cx + CORNER_DX[0]) * k + ox, (cy + CORNER_DY[0]) * k + oy);
+		for (let i = 1; i < 6; i++) {
+			path.lineTo((cx + CORNER_DX[i]) * k + ox, (cy + CORNER_DY[i]) * k + oy);
+		}
 		path.closePath();
 	}
 
