@@ -32,7 +32,11 @@ const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
 const ICON_MIN_PX = 13; // smallest on-screen hex radius that still draws icons
 const TITLE_MIN_PX = 22;
-const FOG_TILE = 512; // world units covered by one cloud tile
+// fog texture: 'rhombus' = rhombille (tumbling blocks) layout, repetition is
+// hard to spot; 'square' = plain square tile (the earlier look)
+const FOG_STYLE: 'rhombus' | 'square' = 'rhombus';
+const FOG_TILE = 512; // square style: world units covered by one cloud tile
+const RHOMB_R = 120; // rhombus style: hexagon circumradius in world units
 const FOG_OVERSAMPLE = 2; // tile pixels per world unit, for sharpness when zoomed in
 
 const COLORS = {
@@ -497,13 +501,30 @@ export class HexMapRenderer {
 		path.closePath();
 	}
 
-	// One seamless cloud tile, rendered once. Cloud clusters are placed,
-	// scaled and rotated by a seeded generator (same look every load), and
-	// every cloud is drawn again at the eight wrap-around offsets so the
-	// tile tessellates without visible seams.
+	// The fog texture is rendered once into a seamless tile and pattern-
+	// filled. Two builders exist — switch with FOG_STYLE above:
+	//  - 'rhombus': rhombille ("tumbling blocks") layout; one cloud cell is
+	//    stamped per rhombus in 3 rotations × flips × content variants, so
+	//    the repetition is much harder for the eye to lock onto
+	//  - 'square': plain square tile of scattered clouds
 	private getFogPattern(): CanvasPattern | null {
 		if (this.fogPattern) return this.fogPattern;
+		const tile = FOG_STYLE === 'rhombus' ? this.buildRhombusTile() : this.buildSquareTile();
+		if (!tile) return null;
+		this.fogPattern = this.ctx.createPattern(tile, 'repeat');
+		return this.fogPattern;
+	}
 
+	// small deterministic PRNG (LCG) so the fog looks identical everywhere
+	private static makeRnd(seed: number): () => number {
+		let s = seed >>> 0;
+		return () => {
+			s = (s * 1664525 + 1013904223) >>> 0;
+			return s / 0x100000000;
+		};
+	}
+
+	private buildSquareTile(): HTMLCanvasElement | null {
 		const px = FOG_TILE * FOG_OVERSAMPLE;
 		const tile = document.createElement('canvas');
 		tile.width = px;
@@ -514,13 +535,7 @@ export class HexMapRenderer {
 		g.fillStyle = COLORS.cloudBase;
 		g.fillRect(0, 0, px, px);
 
-		// small deterministic PRNG (LCG) so the fog looks identical everywhere
-		let seed = 0x2f6e2b1;
-		const rnd = () => {
-			seed = (seed * 1664525 + 1013904223) >>> 0;
-			return seed / 0x100000000;
-		};
-
+		const rnd = HexMapRenderer.makeRnd(0x2f6e2b1);
 		const layers: Array<{ count: number; color: string; scale: number }> = [
 			{ count: 38, color: COLORS.cloudPuff, scale: 1 },
 			{ count: 22, color: COLORS.cloudWisp, scale: 0.6 }
@@ -532,6 +547,7 @@ export class HexMapRenderer {
 				const y = rnd() * px;
 				const scale = (0.7 + rnd() * 0.8) * layer.scale * FOG_OVERSAMPLE;
 				const rot = rnd() * Math.PI * 2;
+				// draw at the eight wrap-around offsets too, so edges tile
 				for (const dx of [-px, 0, px]) {
 					for (const dy of [-px, 0, px]) {
 						this.drawCloud(g, x + dx, y + dy, scale, rot);
@@ -539,9 +555,107 @@ export class HexMapRenderer {
 				}
 			}
 		}
+		return tile;
+	}
 
-		this.fogPattern = this.ctx.createPattern(tile, 'repeat');
-		return this.fogPattern;
+	// Rhombille layout: hexagons of circumradius RHOMB_R, each split into
+	// three 60°/120° rhombi meeting at the hexagon center (connect the
+	// center to every other corner). All rhombi are one canonical cell in
+	// different rotations, so cloud content authored once per variant can be
+	// stamped into every slot with a per-slot rotation, 180° flip and
+	// variant choice. Slot choices are hashed from the wrapped grid indices,
+	// which keeps opposite tile edges identical (seamless repeat).
+	private buildRhombusTile(): HTMLCanvasElement | null {
+		const R = RHOMB_R;
+		const COLS = 4; // hexagon columns per tile — must be even to wrap
+		const ROWS = 4;
+		const w = 1.5 * R * COLS;
+		const h = SQRT3 * R * ROWS;
+		const tile = document.createElement('canvas');
+		tile.width = Math.round(w * FOG_OVERSAMPLE);
+		tile.height = Math.round(h * FOG_OVERSAMPLE);
+		const g = tile.getContext('2d');
+		if (!g) return null;
+		g.scale(FOG_OVERSAMPLE, FOG_OVERSAMPLE);
+
+		g.fillStyle = COLORS.cloudBase;
+		g.fillRect(0, 0, w, h);
+
+		const rnd = HexMapRenderer.makeRnd(0x51d3a7);
+
+		// per-slot deterministic choice that survives index wrapping
+		const hash = (a: number, b: number, c: number) => {
+			let s = (Math.imul(a + 1, 374761393) ^ Math.imul(b + 1, 668265263) ^ Math.imul(c + 1, 974711)) >>> 0;
+			s = Math.imul(s ^ (s >>> 13), 1274126177) >>> 0;
+			return ((s ^ (s >>> 16)) >>> 0) / 0x100000000;
+		};
+
+		// author a few cloud cells in rhombus-local (s, t) coordinates;
+		// clusters stay inside the cell so rotated stamps never tear
+		const variants: Array<Array<{ s: number; t: number; scale: number; rot: number; wisp: boolean }>> = [];
+		for (let v = 0; v < 3; v++) {
+			const clouds = [];
+			const n = 11 + Math.floor(rnd() * 4);
+			for (let i = 0; i < n; i++) {
+				// keep the cluster inside the cell: the closer to an edge,
+				// the smaller it must be (edge distance ≈ min margin × cell height)
+				const s = 0.18 + rnd() * 0.64;
+				const t = 0.18 + rnd() * 0.64;
+				const margin = Math.min(s, 1 - s, t, 1 - t) * SQRT3 * 0.5 * RHOMB_R;
+				clouds.push({
+					s,
+					t,
+					scale: Math.min(0.3 + rnd() * 0.4, margin / 42),
+					rot: rnd() * Math.PI * 2,
+					wisp: rnd() < 0.35
+				});
+			}
+			variants.push(clouds);
+		}
+
+		// rhombus basis: A = corner at 0°, B = corner at 120°; cell center
+		// sits at (A + B) / 2 from the hexagon center
+		for (let col = -1; col <= COLS; col++) {
+			for (let row = -1; row <= ROWS; row++) {
+				const cx = col * 1.5 * R;
+				const cy = row * SQRT3 * R + (((col % 2) + 2) % 2) * (SQRT3 / 2) * R;
+				const wc = ((col % COLS) + COLS) % COLS;
+				const wr = ((row % ROWS) + ROWS) % ROWS;
+				for (let k = 0; k < 3; k++) {
+					const variant = variants[Math.floor(hash(wc, wr, k) * variants.length)];
+					const flip = hash(wc, wr, k + 7) < 0.5;
+					g.save();
+					g.translate(cx, cy);
+					g.rotate((k * 2 * Math.PI) / 3);
+					g.translate(R / 4, (SQRT3 / 4) * R);
+					if (flip) g.rotate(Math.PI);
+					for (const cl of variant) {
+						g.fillStyle = cl.wisp ? COLORS.cloudWisp : COLORS.cloudPuff;
+						const lx = (cl.s - 0.5) * R + (cl.t - 0.5) * (-R / 2);
+						const ly = (cl.t - 0.5) * ((SQRT3 / 2) * R);
+						this.drawCloud(g, lx, ly, cl.scale, cl.rot);
+					}
+					g.restore();
+				}
+			}
+		}
+
+		// sparse small wisps across the whole tile (wrap-around) to soften
+		// the cloud-free channels along the rhombus edges
+		for (let i = 0; i < 70; i++) {
+			const x = rnd() * w;
+			const y = rnd() * h;
+			const scale = 0.16 + rnd() * 0.22;
+			const rot = rnd() * Math.PI * 2;
+			g.fillStyle = rnd() < 0.5 ? COLORS.cloudPuff : COLORS.cloudWisp;
+			for (const dx of [-w, 0, w]) {
+				for (const dy of [-h, 0, h]) {
+					this.drawCloud(g, x + dx, y + dy, scale, rot);
+				}
+			}
+		}
+
+		return tile;
 	}
 
 	// a lumpy cloud silhouette: overlapping circles around an off-center
