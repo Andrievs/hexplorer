@@ -28,7 +28,7 @@ export interface RendererOptions {
 }
 
 const HEX_SIZE = 36; // hex corner radius in world units
-const MIN_ZOOM = 0.1;
+const MIN_ZOOM = 0.05; // hard floor; the real limit fits the level to the viewport
 const MAX_ZOOM = 4;
 const ICON_MIN_PX = 13; // smallest on-screen hex radius that still draws icons
 const TITLE_MIN_PX = 22;
@@ -187,8 +187,19 @@ export class HexMapRenderer {
 		this.camY = Math.min(maxY, Math.max(minY, this.camY));
 	}
 
+	// zooming out stops once the whole level fits on screen (small levels
+	// stop at 100% — beyond that there is nothing more to see)
+	private minZoom(): number {
+		if (this.cssWidth === 0 || this.cssHeight === 0) return MIN_ZOOM;
+		const b = levelBounds(this.opts.width, this.opts.height);
+		const levelW = (b.colMax - b.colMin + 2) * HEX_SIZE * 1.5;
+		const levelH = (b.rowMax - b.rowMin + 2) * HEX_SIZE * SQRT3;
+		const fit = Math.min(this.cssWidth / levelW, this.cssHeight / levelH) * 0.95;
+		return Math.min(1, Math.max(MIN_ZOOM, fit));
+	}
+
 	private setZoom(next: number, pivotX: number, pivotY: number) {
-		const z = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, next));
+		const z = Math.min(MAX_ZOOM, Math.max(this.minZoom(), next));
 		if (z === this.zoom) return;
 		// keep the world point under the pivot fixed while zooming
 		const before = this.screenToWorld(pivotX, pivotY);
@@ -304,6 +315,7 @@ export class HexMapRenderer {
 		this.cssHeight = rect.height;
 		this.canvas.width = Math.round(rect.width * this.dpr);
 		this.canvas.height = Math.round(rect.height * this.dpr);
+		this.zoom = Math.max(this.zoom, this.minZoom());
 		this.requestRender();
 	}
 
@@ -410,8 +422,10 @@ export class HexMapRenderer {
 		if (fogCount > 0) {
 			const pattern = this.getFogPattern();
 			if (pattern) {
+				// the fog pans with the map but does not scale with zoom —
+				// clouds keep their on-screen size at every zoom level
 				const origin = this.worldToScreen(0, 0);
-				const s = this.zoom / this.fogPxPerUnit;
+				const s = 1 / this.fogPxPerUnit;
 				pattern.setTransform(new DOMMatrix([s, 0, 0, s, origin.x, origin.y]));
 				ctx.fillStyle = pattern;
 				ctx.fill(fogPath);
