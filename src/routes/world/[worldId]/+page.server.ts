@@ -84,5 +84,19 @@ export const actions: Actions = {
 		const { world, map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
 		db.update(worlds).set({ startMapId: map.id }).where(eq(worlds.id, world.id)).run();
 		return { ok: true };
+	},
+
+	deleteMap: async ({ params, request, locals }) => {
+		const form = await request.formData();
+		const mapId = String(form.get('mapId') ?? '');
+		const { world, map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
+		// the starting map must always exist; require reassigning it first
+		if (map.id === world.startMapId) {
+			return fail(400, { error: 'Set another map as the starting map before deleting this one.' });
+		}
+		// FK cascade removes the map's hexes, their notes, and every link
+		// pointing to this map
+		db.delete(maps).where(eq(maps.id, map.id)).run();
+		return { ok: true };
 	}
 };

@@ -77,6 +77,15 @@
 		else hexes.push(view);
 	}
 
+	// hex was deleted on the server: drop it from the map (reverts to fog)
+	function handleDeleted() {
+		if (selected) {
+			const { q, r } = selected;
+			hexes = hexes.filter((h) => !(h.q === q && h.r === r));
+		}
+		closePanel();
+	}
+
 	function closePanel() {
 		selected = null;
 		detail = null;
@@ -135,6 +144,7 @@
 					loading={detailLoading}
 					{unexplored}
 					onUpdated={applyDetail}
+					onDeleted={handleDeleted}
 					onClose={closePanel}
 				/>
 			</aside>

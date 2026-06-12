@@ -490,6 +490,18 @@ export class HexMapRenderer {
 		return lum > 140 ? 'rgba(20, 22, 30, 0.85)' : COLORS.icon;
 	}
 
+	// fill style for a hex with no colour: the same cloud motif as the fog,
+	// world-anchored and zoom-independent so it blends seamlessly with the
+	// surrounding unexplored hexes
+	private fogFill(): string | CanvasPattern {
+		const pattern = this.getFogPattern();
+		if (!pattern) return COLORS.cloudBase;
+		const origin = this.worldToScreen(0, 0);
+		const s = 1 / FOG_OVERSAMPLE;
+		pattern.setTransform(this.setMatrix(s, s, origin.x, origin.y));
+		return pattern;
+	}
+
 	// one hex with data: fill, border, icon, link ring, GM veil; titles are
 	// collected by the caller and drawn last
 	private drawContentHex(
@@ -509,7 +521,8 @@ export class HexMapRenderer {
 		const s = { x: sx, y: sy };
 
 		this.tracePolygon(hex.q, hex.r);
-		ctx.fillStyle = hex.color ?? COLORS.defaultFill;
+		// no colour → render the cloud motif so the hex blends with the fog
+		ctx.fillStyle = hex.color ?? this.fogFill();
 		ctx.fill();
 		ctx.strokeStyle = COLORS.stroke;
 		ctx.lineWidth = Math.max(1, this.zoom);

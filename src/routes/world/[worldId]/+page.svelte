@@ -1,12 +1,14 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
+	import { invalidateAll } from '$app/navigation';
 	import { canManageMaps, canManageMembers } from '$lib/roles';
 
 	let { data, form } = $props();
 
 	const manager = $derived(canManageMaps(data.role));
-	// which map row is currently showing its rename input
+	// which map row is showing its rename input / actions menu
 	let renaming = $state<string | null>(null);
+	let openMenuId = $state<string | null>(null);
 
 	let createDialog = $state<HTMLDialogElement>();
 	let createError = $state('');
@@ -14,7 +16,34 @@
 		createError = '';
 		createDialog?.showModal();
 	}
+
+	let deleteDialog = $state<HTMLDialogElement>();
+	let deleteTarget = $state<{ id: string; name: string } | null>(null);
+	let deleteError = $state('');
+	function askDelete(map: { id: string; name: string }) {
+		openMenuId = null;
+		deleteError = '';
+		deleteTarget = { id: map.id, name: map.name };
+		deleteDialog?.showModal();
+	}
+
+	function toggleMenu(id: string, e: MouseEvent) {
+		e.stopPropagation();
+		openMenuId = openMenuId === id ? null : id;
+	}
+
+	// set the world's starting map via a direct action call, so it does not
+	// depend on a <form> that the closing menu would tear out of the DOM
+	async function setStart(mapId: string) {
+		openMenuId = null;
+		const body = new FormData();
+		body.set('mapId', mapId);
+		await fetch('?/setStart', { method: 'POST', body, headers: { 'x-sveltekit-action': 'true' } });
+		await invalidateAll();
+	}
 </script>
+
+<svelte:window onclick={() => (openMenuId = null)} />
 
 <svelte:head><title>{data.world.name} — Hexplorer</title></svelte:head>
 
@@ -68,13 +97,29 @@
 					<div class="spacer"></div>
 					<a class="btn small" href={`/map/${map.id}`}>Open</a>
 					{#if manager}
-						<button class="secondary small" onclick={() => (renaming = map.id)}>Rename</button>
-						{#if !map.isStart}
-							<form method="POST" action="?/setStart" use:enhance>
-								<input type="hidden" name="mapId" value={map.id} />
-								<button class="secondary small">Set as start</button>
-							</form>
-						{/if}
+						<div class="menu-wrap">
+							<button
+								class="gear"
+								aria-label="Map actions"
+								aria-haspopup="true"
+								aria-expanded={openMenuId === map.id}
+								onclick={(e) => toggleMenu(map.id, e)}
+							>
+								<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+									<circle cx="12" cy="12" r="3" />
+									<path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+								</svg>
+							</button>
+							{#if openMenuId === map.id}
+								<div class="menu-list">
+									<button onclick={() => { openMenuId = null; renaming = map.id; }}>Rename</button>
+									{#if !map.isStart}
+										<button onclick={() => setStart(map.id)}>Set as starting map</button>
+									{/if}
+									<button class="danger-item" onclick={() => askDelete(map)}>Delete map</button>
+								</div>
+							{/if}
+						</div>
 					{/if}
 				{/if}
 			</li>
@@ -114,6 +159,37 @@
 				<div class="dialog-actions">
 					<button type="button" class="secondary" onclick={() => createDialog?.close()}>Cancel</button>
 					<button>Create map</button>
+				</div>
+			</form>
+		</dialog>
+
+		<dialog bind:this={deleteDialog} class="map-dialog">
+			<h2>Delete map?</h2>
+			{#if deleteError}
+				<p class="error">{deleteError}</p>
+			{/if}
+			<p class="muted">
+				Delete “{deleteTarget?.name}”? This removes the map, all its hexes and notes, and any link
+				pointing to it. This can't be undone.
+			</p>
+			<form
+				method="POST"
+				action="?/deleteMap"
+				use:enhance={() => {
+					return async ({ result, update }) => {
+						if (result.type === 'success') {
+							deleteDialog?.close();
+							await update();
+						} else if (result.type === 'failure') {
+							deleteError = (result.data as { error?: string })?.error ?? 'Could not delete the map.';
+						}
+					};
+				}}
+			>
+				<input type="hidden" name="mapId" value={deleteTarget?.id} />
+				<div class="dialog-actions">
+					<button type="button" class="secondary" onclick={() => deleteDialog?.close()}>Cancel</button>
+					<button class="danger">Delete map</button>
 				</div>
 			</form>
 		</dialog>
@@ -205,6 +281,62 @@
 	.small {
 		padding: 4px 12px;
 		font-size: 14px;
+	}
+
+	.menu-wrap {
+		position: relative;
+	}
+
+	.gear {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 32px;
+		height: 32px;
+		padding: 0;
+		background: var(--panel-2);
+		color: var(--text);
+		border: 1px solid var(--border);
+		border-radius: 6px;
+	}
+
+	.gear svg {
+		width: 18px;
+		height: 18px;
+	}
+
+	.menu-list {
+		position: absolute;
+		top: calc(100% + 4px);
+		right: 0;
+		z-index: 10;
+		display: flex;
+		flex-direction: column;
+		min-width: 170px;
+		padding: 4px;
+		background: var(--panel-2);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+
+	.menu-list button {
+		background: none;
+		border: none;
+		color: var(--text);
+		text-align: left;
+		padding: 8px 10px;
+		border-radius: 6px;
+		font: inherit;
+		font-weight: 400;
+		width: 100%;
+	}
+
+	.menu-list button:hover {
+		background: var(--bg);
+	}
+
+	.menu-list .danger-item {
+		color: var(--danger);
 	}
 
 	.new-map-btn {

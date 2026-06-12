@@ -20,6 +20,7 @@
 		loading,
 		unexplored,
 		onUpdated,
+		onDeleted,
 		onClose
 	}: {
 		mapId: string;
@@ -30,8 +31,11 @@
 		loading: boolean;
 		unexplored: boolean;
 		onUpdated: (d: HexDetailView) => void;
+		onDeleted: () => void;
 		onClose: () => void;
 	} = $props();
+
+	let deleteDialog = $state<HTMLDialogElement>();
 
 	const PALETTE = [
 		'#4a7c3a', // grassland
@@ -127,6 +131,14 @@
 	async function toggleRevealed() {
 		const d = (await call(hexUrl, jsonInit('PUT', { revealed: !revealed }))) as HexDetailView | null;
 		if (d) onUpdated(d);
+	}
+
+	async function removeHex() {
+		const ok = await call(hexUrl, { method: 'DELETE' });
+		if (ok) {
+			deleteDialog?.close();
+			onDeleted();
+		}
 	}
 
 	async function addNote() {
@@ -287,6 +299,9 @@
 						{revealed ? 'Hide from players' : 'Reveal to players'}
 					</button>
 				{/if}
+				{#if detail.id}
+					<button class="danger" onclick={() => deleteDialog?.showModal()}>Delete hex</button>
+				{/if}
 			</section>
 		{:else}
 			<section class="read-view">
@@ -390,6 +405,17 @@
 			{/if}
 		</section>
 	{/if}
+	<dialog bind:this={deleteDialog} class="confirm-dialog">
+		<h3>Delete this hex?</h3>
+		<p class="muted">
+			This removes its title, colour, icon, descriptions, any link, and all notes. It reverts to
+			unexplored. This can't be undone.
+		</p>
+		<div class="dialog-actions">
+			<button type="button" class="secondary" onclick={() => deleteDialog?.close()}>Cancel</button>
+			<button type="button" class="danger" onclick={removeHex}>Delete hex</button>
+		</div>
+	</dialog>
 </div>
 
 <style>
@@ -606,6 +632,30 @@
 		font-size: 20px;
 		font-weight: 600;
 		margin-bottom: 4px;
+	}
+
+	.confirm-dialog {
+		background: var(--panel);
+		color: var(--text);
+		border: 1px solid var(--border);
+		border-radius: 12px;
+		padding: 20px;
+		width: min(340px, 92vw);
+	}
+
+	.confirm-dialog::backdrop {
+		background: rgba(0, 0, 0, 0.5);
+	}
+
+	.confirm-dialog h3 {
+		margin: 0 0 8px;
+	}
+
+	.dialog-actions {
+		display: flex;
+		justify-content: flex-end;
+		gap: 8px;
+		margin-top: 16px;
 	}
 
 	button {

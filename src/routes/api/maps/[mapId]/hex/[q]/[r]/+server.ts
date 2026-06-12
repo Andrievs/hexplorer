@@ -158,3 +158,14 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 
 	return json(buildDetail(getHexRow(map.id, q, r), q, r, role, user.id));
 };
+
+// Delete a hex entirely; FK cascade removes its link and notes. The hex
+// reverts to unexplored fog on the map.
+export const DELETE: RequestHandler = async ({ params, locals }) => {
+	const { map, role } = requireMapAccess(params.mapId, locals.user);
+	const { q, r } = parseAxial(params.q, params.r);
+	if (!canEditHexes(role)) error(403, 'Your role cannot delete hexes');
+	const hex = getHexRow(map.id, q, r);
+	if (hex) db.delete(hexes).where(eq(hexes.id, hex.id)).run();
+	return json({ ok: true });
+};
