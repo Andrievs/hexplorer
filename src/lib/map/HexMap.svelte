@@ -1,7 +1,9 @@
 <script lang="ts">
 	import { onMount } from 'svelte';
-	import { HexMapRenderer } from './renderer';
+	import { HexMapRenderer, type MapMode } from './renderer';
 	import type { HexView, MapMeta } from '$lib/types';
+	import type { Axial } from '$lib/hex';
+	import type { MapScale } from '$lib/scale';
 
 	let {
 		map,
@@ -9,16 +11,24 @@
 		hexes,
 		showUnrevealed,
 		selected = null,
+		mode = 'normal',
+		measurePoints = [],
+		scale = null,
 		onHexClick,
-		onHexHover
+		onHexHover,
+		onContextMenu
 	}: {
 		map: MapMeta;
 		focus: { q: number; r: number };
 		hexes: HexView[];
 		showUnrevealed: boolean;
 		selected?: { q: number; r: number } | null;
+		mode?: MapMode;
+		measurePoints?: Axial[];
+		scale?: MapScale | null;
 		onHexClick?: (q: number, r: number) => void;
 		onHexHover?: (hex: { q: number; r: number } | null) => void;
+		onContextMenu?: () => void;
 	} = $props();
 
 	let canvas: HTMLCanvasElement;
@@ -30,7 +40,8 @@
 			height: map.height,
 			showUnrevealed,
 			onHexClick: (q, r) => onHexClick?.(q, r),
-			onHexHover: (hex) => onHexHover?.(hex)
+			onHexHover: (hex) => onHexHover?.(hex),
+			onContextMenu: () => onContextMenu?.()
 		});
 		renderer.focusOn(focus.q, focus.r);
 		return () => {
@@ -45,6 +56,14 @@
 
 	$effect(() => {
 		renderer?.setSelected(selected);
+	});
+
+	$effect(() => {
+		renderer?.setMode(mode);
+	});
+
+	$effect(() => {
+		renderer?.setMeasure($state.snapshot(measurePoints) as Axial[], scale);
 	});
 </script>
 

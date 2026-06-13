@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
+import { sqliteTable, text, integer, real, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
 // relative import (not $lib) so drizzle-kit can load this file outside Vite
 import { ROLES } from '../../roles';
 
@@ -60,6 +60,10 @@ export const maps = sqliteTable('maps', {
 	// where the camera starts when entering this map directly
 	focusQ: integer('focus_q').notNull().default(0),
 	focusR: integer('focus_r').notNull().default(0),
+	// real-world distance between adjacent hex centers (e.g. 6 mi/hex); null
+	// when the map has no scale set
+	scaleAmount: real('scale_amount'),
+	scaleUnit: text('scale_unit', { enum: ['mi', 'ft', 'km', 'm'] }),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
 });
 

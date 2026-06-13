@@ -2,6 +2,7 @@
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
 	import { canDeleteMaps, canManageMaps, canManageMembers } from '$lib/roles';
+	import { SCALE_UNITS, scaleLabel, type ScaleUnit } from '$lib/scale';
 
 	let { data, form } = $props();
 
@@ -26,6 +27,20 @@
 		deleteError = '';
 		deleteTarget = { id: map.id, name: map.name };
 		deleteDialog?.showModal();
+	}
+
+	let scaleDialog = $state<HTMLDialogElement>();
+	let scaleTarget = $state<{ id: string; name: string } | null>(null);
+	let scaleAmount = $state('');
+	let scaleUnit = $state<ScaleUnit>('mi');
+	let scaleError = $state('');
+	function askScale(map: { id: string; name: string; scaleAmount: number | null; scaleUnit: ScaleUnit | null }) {
+		openMenuId = null;
+		scaleError = '';
+		scaleTarget = { id: map.id, name: map.name };
+		scaleAmount = map.scaleAmount != null ? String(map.scaleAmount) : '';
+		scaleUnit = map.scaleUnit ?? 'mi';
+		scaleDialog?.showModal();
 	}
 
 	function toggleMenu(id: string, e: MouseEvent) {
@@ -92,6 +107,9 @@
 				{:else}
 					<a class="map-name" href={`/map/${map.id}`}>{map.name}</a>
 					<span class="size muted">{map.width}×{map.height}</span>
+					{#if map.scaleAmount != null && map.scaleUnit}
+						<span class="badge scale">{scaleLabel(map.scaleAmount, map.scaleUnit)}</span>
+					{/if}
 					{#if map.isStart}
 						<span class="badge start">starting map</span>
 					{/if}
@@ -114,6 +132,7 @@
 							{#if openMenuId === map.id}
 								<div class="menu-list">
 									<button onclick={() => { openMenuId = null; renaming = map.id; }}>Rename</button>
+									<button onclick={() => askScale(map)}>Set scale…</button>
 									{#if !map.isStart}
 										<button onclick={() => setStart(map.id)}>Set as starting map</button>
 									{/if}
@@ -196,6 +215,51 @@
 				</div>
 			</form>
 		</dialog>
+
+		<dialog bind:this={scaleDialog} class="map-dialog">
+			<form
+				method="POST"
+				action="?/setScale"
+				use:enhance={() => {
+					return async ({ result, update }) => {
+						if (result.type === 'success') {
+							scaleDialog?.close();
+							await update();
+						} else if (result.type === 'failure') {
+							scaleError = (result.data as { error?: string })?.error ?? 'Could not set the scale.';
+						}
+					};
+				}}
+			>
+				<h2>Map scale</h2>
+				{#if scaleError}
+					<p class="error">{scaleError}</p>
+				{/if}
+				<p class="muted">Distance between adjacent hex centers on “{scaleTarget?.name}”.</p>
+				<input type="hidden" name="mapId" value={scaleTarget?.id} />
+				<div class="scale-row">
+					<input
+						name="amount"
+						type="number"
+						step="any"
+						min="0"
+						bind:value={scaleAmount}
+						placeholder="6"
+					/>
+					<select name="unit" bind:value={scaleUnit}>
+						{#each SCALE_UNITS as u (u)}
+							<option value={u}>{u}</option>
+						{/each}
+					</select>
+					<span class="muted">/ hex</span>
+				</div>
+				<p class="muted hint">Leave the amount empty to remove the scale.</p>
+				<div class="dialog-actions">
+					<button type="button" class="secondary" onclick={() => scaleDialog?.close()}>Cancel</button>
+					<button>Save scale</button>
+				</div>
+			</form>
+		</dialog>
 	{/if}
 </div>
 
@@ -254,6 +318,15 @@
 
 	.size {
 		font-size: 13px;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.badge.scale {
+		font-size: 12px;
+		color: var(--muted);
+		border: 1px solid var(--border);
+		border-radius: 99px;
+		padding: 1px 10px;
 		font-variant-numeric: tabular-nums;
 	}
 
@@ -373,5 +446,24 @@
 	.size-row {
 		display: flex;
 		gap: 8px;
+	}
+
+	.scale-row {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+	}
+
+	.scale-row input {
+		width: 90px;
+	}
+
+	.scale-row select {
+		width: auto;
+	}
+
+	.hint {
+		font-size: 13px;
+		margin-top: 6px;
 	}
 </style>

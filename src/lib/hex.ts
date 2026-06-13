@@ -52,6 +52,12 @@ export function hexCorners(q: number, r: number, size: number): Array<{ x: numbe
 	return corners;
 }
 
+// Number of hex steps between two hexes, center to center (axial/cube
+// distance). Multiplying by a map's per-hex scale gives a real-world distance.
+export function hexDistance(a: Axial, b: Axial): number {
+	return (Math.abs(a.q - b.q) + Math.abs(a.q + a.r - b.q - b.r) + Math.abs(a.r - b.r)) / 2;
+}
+
 // Maps are rectangular in "odd-q" offset coordinates (col, row) so that a
 // 100x100 map looks like a rectangle on screen. Hexes are stored in axial
 // coordinates, so we convert to offset only for bounds checks.

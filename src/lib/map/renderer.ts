@@ -6,9 +6,12 @@
 //  - the cloud (fog) hex is pre-rendered to an offscreen sprite once per
 //    zoom bucket and stamped with drawImage, not re-drawn path by path
 
-import { axialToPixel, inBounds, mapBounds, pixelToAxial, SQRT3, type Axial } from '$lib/hex';
+import { axialToPixel, hexDistance, inBounds, mapBounds, pixelToAxial, SQRT3, type Axial } from '$lib/hex';
 import { HEX_ICONS } from '$lib/icons';
+import { formatDistance, type MapScale } from '$lib/scale';
 import type { HexView } from '$lib/types';
+
+export type MapMode = 'normal' | 'measure';
 
 export interface RendererOptions {
 	width: number; // level width in hexes
@@ -16,6 +19,7 @@ export interface RendererOptions {
 	showUnrevealed: boolean; // GM view (sees unrevealed hexes)
 	onHexClick?: (q: number, r: number) => void;
 	onHexHover?: (hex: Axial | null) => void;
+	onContextMenu?: () => void; // right-click (used to clear measurements)
 }
 
 const HEX_SIZE = 36; // hex corner radius in world units
@@ -42,7 +46,9 @@ const COLORS = {
 	icon: 'rgba(232, 230, 223, 0.9)',
 	selected: '#d9a441',
 	hover: 'rgba(232, 230, 223, 0.45)',
-	link: '#7fa7e0'
+	link: '#7fa7e0',
+	measure: '#e8e6df',
+	measureLabelBg: 'rgba(10, 12, 18, 0.8)'
 };
 
 const iconPaths = new Map<string, Path2D>();
@@ -79,6 +85,11 @@ export class HexMapRenderer {
 	private hexByKey = new Map<number, HexView>();
 	private selected: { q: number; r: number } | null = null;
 	private hovered: Axial | null = null;
+
+	// measuring tool: a polyline of hexes with per-segment distance labels
+	private mode: MapMode = 'normal';
+	private measurePoints: Axial[] = [];
+	private measureScale: MapScale | null = null;
 
 	// camera: world point at the canvas center, and zoom factor
 	private camX = 0;
@@ -124,12 +135,14 @@ export class HexMapRenderer {
 		this.handleResize();
 
 		canvas.style.touchAction = 'none';
+		canvas.style.cursor = 'grab';
 		canvas.addEventListener('pointerdown', this.onPointerDown);
 		canvas.addEventListener('pointermove', this.onPointerMove);
 		canvas.addEventListener('pointerup', this.onPointerUp);
 		canvas.addEventListener('pointercancel', this.onPointerUp);
 		canvas.addEventListener('pointerleave', this.onPointerLeave);
 		canvas.addEventListener('wheel', this.onWheel, { passive: false });
+		canvas.addEventListener('contextmenu', this.onContextMenu);
 	}
 
 	destroy() {
@@ -141,6 +154,23 @@ export class HexMapRenderer {
 		this.canvas.removeEventListener('pointercancel', this.onPointerUp);
 		this.canvas.removeEventListener('pointerleave', this.onPointerLeave);
 		this.canvas.removeEventListener('wheel', this.onWheel);
+		this.canvas.removeEventListener('contextmenu', this.onContextMenu);
+	}
+
+	private onContextMenu = (e: MouseEvent) => {
+		e.preventDefault();
+		this.opts.onContextMenu?.();
+	};
+
+	setMode(mode: MapMode) {
+		this.mode = mode;
+		this.canvas.style.cursor = mode === 'measure' ? 'crosshair' : 'grab';
+	}
+
+	setMeasure(points: Axial[], scale: MapScale | null) {
+		this.measurePoints = points;
+		this.measureScale = scale;
+		this.requestRender();
 	}
 
 	setHexes(hexes: HexView[]) {
@@ -453,6 +483,50 @@ export class HexMapRenderer {
 				ctx.fillStyle = COLORS.title;
 				ctx.fillText(text, t.x, ty);
 			}
+		}
+
+		this.drawMeasure();
+	}
+
+	// the measuring polyline: a line through the clicked hex centers, dots at
+	// each point, and a distance label on each segment
+	private drawMeasure() {
+		const pts = this.measurePoints;
+		if (pts.length === 0) return;
+		const ctx = this.ctx;
+		const screen = pts.map((p) => {
+			const c = axialToPixel(p.q, p.r, HEX_SIZE);
+			return this.worldToScreen(c.x, c.y);
+		});
+
+		ctx.strokeStyle = COLORS.measure;
+		ctx.lineWidth = Math.max(2, 2.5 * this.zoom * 0.75);
+		ctx.lineJoin = 'round';
+		ctx.lineCap = 'round';
+		ctx.beginPath();
+		screen.forEach((s, i) => (i === 0 ? ctx.moveTo(s.x, s.y) : ctx.lineTo(s.x, s.y)));
+		ctx.stroke();
+
+		const dotR = Math.max(3, 3.5 * this.zoom * 0.6);
+		ctx.fillStyle = COLORS.measure;
+		for (const s of screen) {
+			ctx.beginPath();
+			ctx.arc(s.x, s.y, dotR, 0, Math.PI * 2);
+			ctx.fill();
+		}
+
+		ctx.font = '600 12px system-ui, sans-serif';
+		ctx.textAlign = 'center';
+		ctx.textBaseline = 'middle';
+		for (let i = 0; i < pts.length - 1; i++) {
+			const label = formatDistance(hexDistance(pts[i], pts[i + 1]), this.measureScale);
+			const mx = (screen[i].x + screen[i + 1].x) / 2;
+			const my = (screen[i].y + screen[i + 1].y) / 2;
+			const w = ctx.measureText(label).width + 12;
+			ctx.fillStyle = COLORS.measureLabelBg;
+			ctx.fillRect(mx - w / 2, my - 9, w, 18);
+			ctx.fillStyle = COLORS.measure;
+			ctx.fillText(label, mx, my);
 		}
 	}
 

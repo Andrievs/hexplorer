@@ -3,6 +3,7 @@
 // decided in exactly one place.
 
 import type { Role } from './roles';
+import type { ScaleUnit } from './scale';
 
 export interface HexLinkView {
 	targetMapId: string;
@@ -48,6 +49,8 @@ export interface MapMeta {
 	height: number;
 	focusQ: number;
 	focusR: number;
+	scaleAmount: number | null;
+	scaleUnit: ScaleUnit | null;
 }
 
 export interface MemberView {

@@ -4,6 +4,7 @@ import { db } from '$lib/server/db';
 import { maps, worlds } from '$lib/server/db/schema';
 import { getMembership } from '$lib/server/worlds';
 import { canDeleteMaps, canManageMaps } from '$lib/roles';
+import { SCALE_UNITS, type ScaleUnit } from '$lib/scale';
 import type { Actions, PageServerLoad } from './$types';
 
 function requireWorld(worldId: string, userId: string | undefined) {
@@ -26,7 +27,14 @@ function requireManagedMap(worldId: string, userId: string | undefined, mapId: s
 export const load: PageServerLoad = async ({ params, locals }) => {
 	const { world, role } = requireWorld(params.worldId, locals.user?.id);
 	const rows = db
-		.select({ id: maps.id, name: maps.name, width: maps.width, height: maps.height })
+		.select({
+			id: maps.id,
+			name: maps.name,
+			width: maps.width,
+			height: maps.height,
+			scaleAmount: maps.scaleAmount,
+			scaleUnit: maps.scaleUnit
+		})
 		.from(maps)
 		.where(eq(maps.worldId, world.id))
 		.all();
@@ -83,6 +91,28 @@ export const actions: Actions = {
 		const mapId = String(form.get('mapId') ?? '');
 		const { world, map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
 		db.update(worlds).set({ startMapId: map.id }).where(eq(worlds.id, world.id)).run();
+		return { ok: true };
+	},
+
+	setScale: async ({ params, request, locals }) => {
+		const form = await request.formData();
+		const mapId = String(form.get('mapId') ?? '');
+		const { map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
+		// empty amount clears the scale
+		const amountRaw = String(form.get('amount') ?? '').trim();
+		if (amountRaw === '') {
+			db.update(maps).set({ scaleAmount: null, scaleUnit: null }).where(eq(maps.id, map.id)).run();
+			return { ok: true };
+		}
+		const amount = Number(amountRaw);
+		const unit = String(form.get('unit') ?? '') as ScaleUnit;
+		if (!Number.isFinite(amount) || amount <= 0) {
+			return fail(400, { error: 'Scale must be a positive number.' });
+		}
+		if (!SCALE_UNITS.includes(unit)) {
+			return fail(400, { error: 'Invalid scale unit.' });
+		}
+		db.update(maps).set({ scaleAmount: amount, scaleUnit: unit }).where(eq(maps.id, map.id)).run();
 		return { ok: true };
 	},
 

@@ -2,6 +2,9 @@
 	import HexMap from '$lib/map/HexMap.svelte';
 	import HexPanel from '$lib/map/HexPanel.svelte';
 	import { canEditHexes, canManageMembers, canSeeUnrevealed } from '$lib/roles';
+	import type { MapMode } from '$lib/map/renderer';
+	import type { Axial } from '$lib/hex';
+	import type { MapScale } from '$lib/scale';
 	import type { HexDetailView, HexView } from '$lib/types';
 
 	// a blank detail so editors can create content on an unexplored hex
@@ -31,6 +34,24 @@
 	let unexplored = $state(false);
 	let loadError = $state('');
 
+	let mode = $state<MapMode>('normal');
+	let measurePoints = $state<Axial[]>([]);
+	const scale = $derived<MapScale | null>(
+		data.map.scaleAmount != null && data.map.scaleUnit
+			? { amount: data.map.scaleAmount, unit: data.map.scaleUnit }
+			: null
+	);
+
+	function setMode(next: MapMode) {
+		mode = next;
+		measurePoints = []; // switching modes clears measurements
+		if (next === 'measure') closePanel();
+	}
+
+	function clearMeasure() {
+		measurePoints = [];
+	}
+
 	async function loadHexes(mapId: string) {
 		loadError = '';
 		const res = await fetch(`/api/maps/${mapId}/hexes`);
@@ -51,6 +72,12 @@
 	});
 
 	async function handleHexClick(q: number, r: number) {
+		if (mode === 'measure') {
+			// add a point to the measuring polyline (ignore a repeat of the last)
+			const last = measurePoints[measurePoints.length - 1];
+			if (!last || last.q !== q || last.r !== r) measurePoints = [...measurePoints, { q, r }];
+			return;
+		}
 		if (selected && selected.q === q && selected.r === r) {
 			closePanel();
 			return;
@@ -151,15 +178,53 @@
 				focus={data.focus}
 				{hexes}
 				showUnrevealed={canSeeUnrevealed(data.role)}
-				{selected}
+				selected={mode === 'measure' ? null : selected}
+				{mode}
+				{measurePoints}
+				{scale}
 				onHexClick={handleHexClick}
 				onHexHover={(hex) => (hovered = hex)}
+				onContextMenu={clearMeasure}
 			/>
 		{/key}
 
 		{#if hovered}
 			<div class="coords">{hovered.q}, {hovered.r}</div>
 		{/if}
+
+		<div class="tools">
+			<button
+				class="tool"
+				class:active={mode === 'normal'}
+				aria-label="Normal mode"
+				aria-pressed={mode === 'normal'}
+				title="Normal mode"
+				onclick={() => setMode('normal')}
+			>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M18 11V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2 2 2 0 0 0-2-2 2 2 0 0 0-2 2v0a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+					<path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
+					<path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
+					<path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+				</svg>
+			</button>
+			<button
+				class="tool"
+				class:active={mode === 'measure'}
+				aria-label="Measure mode"
+				aria-pressed={mode === 'measure'}
+				title="Measure distance — click hexes to chain a line; right-click to clear"
+				onclick={() => setMode('measure')}
+			>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<path d="M21.3 15.3 8.7 2.7a1 1 0 0 0-1.4 0L2.7 7.3a1 1 0 0 0 0 1.4l12.6 12.6a1 1 0 0 0 1.4 0l4.6-4.6a1 1 0 0 0 0-1.4Z" />
+					<path d="m7.5 10.5 2 2" />
+					<path d="m10.5 7.5 2 2" />
+					<path d="m13.5 4.5 2 2" />
+					<path d="m4.5 13.5 2 2" />
+				</svg>
+			</button>
+		</div>
 
 		{#if selected}
 			<aside class="panel">
@@ -247,7 +312,7 @@
 	.coords {
 		position: absolute;
 		left: 8px;
-		bottom: 8px;
+		top: 8px;
 		padding: 2px 10px;
 		background: color-mix(in srgb, var(--panel) 80%, transparent);
 		border: 1px solid var(--border);
@@ -256,6 +321,37 @@
 		font-variant-numeric: tabular-nums;
 		color: var(--muted);
 		pointer-events: none;
+	}
+
+	.tools {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		display: flex;
+		gap: 6px;
+	}
+
+	.tool {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 36px;
+		height: 36px;
+		padding: 0;
+		background: color-mix(in srgb, var(--panel) 88%, transparent);
+		color: var(--text);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+
+	.tool svg {
+		width: 20px;
+		height: 20px;
+	}
+
+	.tool.active {
+		color: var(--accent);
+		border-color: var(--accent);
 	}
 
 	.panel {

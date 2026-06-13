@@ -32,7 +32,9 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 			width: map.width,
 			height: map.height,
 			focusQ: map.focusQ,
-			focusR: map.focusR
+			focusR: map.focusR,
+			scaleAmount: map.scaleAmount,
+			scaleUnit: map.scaleUnit
 		},
 		world: { id: world.id, name: world.name, startMapId: world.startMapId },
 		role,
