@@ -3,7 +3,7 @@ import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { maps, worlds } from '$lib/server/db/schema';
 import { getMembership } from '$lib/server/worlds';
-import { canManageMaps } from '$lib/roles';
+import { canDeleteMaps, canManageMaps } from '$lib/roles';
 import type { Actions, PageServerLoad } from './$types';
 
 function requireWorld(worldId: string, userId: string | undefined) {
@@ -87,9 +87,12 @@ export const actions: Actions = {
 	},
 
 	deleteMap: async ({ params, request, locals }) => {
+		const { world, role } = requireWorld(params.worldId, locals.user?.id);
+		if (!canDeleteMaps(role)) error(403, 'Only the owner can delete maps');
 		const form = await request.formData();
 		const mapId = String(form.get('mapId') ?? '');
-		const { world, map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
+		const map = db.select().from(maps).where(eq(maps.id, mapId)).get();
+		if (!map || map.worldId !== world.id) error(404, 'Map not found');
 		// the starting map must always exist; require reassigning it first
 		if (map.id === world.startMapId) {
 			return fail(400, { error: 'Set another map as the starting map before deleting this one.' });

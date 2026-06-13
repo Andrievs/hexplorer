@@ -3,7 +3,7 @@
 
 	let { data, form } = $props();
 
-	const assignable = ['gm', 'editor', 'player', 'viewer'];
+	const assignable = ['gm', 'player', 'viewer'];
 </script>
 
 <svelte:head><title>Members — {data.world.name}</title></svelte:head>
@@ -59,8 +59,9 @@
 			<button>Add</button>
 		</form>
 		<p class="muted">
-			GMs see everything and manage the world. Editors help build the map but don't see GM
-			secrets. Players see revealed hexes and can take notes. Viewers can only look.
+			GMs see everything and manage the world (but can't delete maps or transfer ownership).
+			Players explore, edit hex colour/icon/title, and take notes. Viewers can only look and
+			travel.
 		</p>
 	</div>
 </div>

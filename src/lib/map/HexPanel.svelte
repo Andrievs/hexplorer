@@ -2,6 +2,8 @@
 	import { goto } from '$app/navigation';
 	import {
 		canAddNotes,
+		canDeleteHex,
+		canEditDescriptions,
 		canEditHexes,
 		canManageMaps,
 		canReveal,
@@ -118,10 +120,13 @@
 		const body: Record<string, unknown> = {
 			title: title.trim() || null,
 			color,
-			icon,
-			publicDesc: publicDesc.trim() || null
+			icon
 		};
-		if (canSeePrivateDesc(role)) body.privateDesc = privateDesc.trim() || null;
+		// descriptions are GM-only; players never send them
+		if (canEditDescriptions(role)) {
+			body.publicDesc = publicDesc.trim() || null;
+			body.privateDesc = privateDesc.trim() || null;
+		}
 		if (canReveal(role)) body.revealed = revealed;
 		const d = (await call(hexUrl, jsonInit('PUT', body))) as HexDetailView | null;
 		saving = false;
@@ -274,10 +279,15 @@
 					{/each}
 				</div>
 
-				<label>
-					Public description <span class="muted">(players see this)</span>
-					<textarea bind:value={publicDesc} rows="4"></textarea>
-				</label>
+				{#if canEditDescriptions(role)}
+					<label>
+						Public description <span class="muted">(players see this)</span>
+						<textarea bind:value={publicDesc} rows="4"></textarea>
+					</label>
+				{:else if detail.publicDesc}
+					<span class="field-label">Description</span>
+					<p class="desc">{detail.publicDesc}</p>
+				{/if}
 
 				{#if canSeePrivateDesc(role)}
 					<label>
@@ -299,7 +309,7 @@
 						{revealed ? 'Hide from players' : 'Reveal to players'}
 					</button>
 				{/if}
-				{#if detail.id}
+				{#if detail.id && canDeleteHex(role)}
 					<button class="danger" onclick={() => deleteDialog?.showModal()}>Delete hex</button>
 				{/if}
 			</section>

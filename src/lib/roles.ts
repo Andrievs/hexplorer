@@ -1,41 +1,70 @@
 // Roles and their capabilities. Shared by client (to show/hide UI) and
 // server (to actually enforce — the client checks are cosmetic only).
+//
+// owner  — can do anything (incl. delete maps/worlds, transfer ownership).
+// gm     — like owner, but cannot delete maps/worlds or transfer ownership.
+// player — can edit hex appearance (title, colour, icon) and add notes.
+// viewer — read-only: explore maps and hexes and travel via links.
 
-export const ROLES = ['owner', 'gm', 'editor', 'player', 'viewer'] as const;
+export const ROLES = ['owner', 'gm', 'player', 'viewer'] as const;
 export type Role = (typeof ROLES)[number];
 
-// Can change hex content (title, color, icon, public description).
+function isOwner(role: Role): boolean {
+	return role === 'owner';
+}
+
+// "GM-level": owner or gm. Most build/manage permissions sit here.
+function isGM(role: Role): boolean {
+	return role === 'owner' || role === 'gm';
+}
+
+// Change a hex's appearance: title, colour, icon. Players may too.
 export function canEditHexes(role: Role): boolean {
-	return role === 'owner' || role === 'gm' || role === 'editor';
+	return isGM(role) || role === 'player';
 }
 
-// Can see unrevealed hexes (world builders need to see the whole map).
+// Edit the public and private descriptions (GM lore). Not players.
+export function canEditDescriptions(role: Role): boolean {
+	return isGM(role);
+}
+
+// See hexes that have not been revealed yet (full builder view).
 export function canSeeUnrevealed(role: Role): boolean {
-	return canEditHexes(role);
+	return isGM(role);
 }
 
-// Can see and edit private hex descriptions (GM secrets).
+// See (and edit) the private description.
 export function canSeePrivateDesc(role: Role): boolean {
-	return role === 'owner' || role === 'gm';
+	return isGM(role);
 }
 
-// Can toggle the revealed flag on hexes.
+// Toggle the revealed flag on hexes.
 export function canReveal(role: Role): boolean {
-	return role === 'owner' || role === 'gm';
+	return isGM(role);
 }
 
-// Can add/remove members and change roles.
+// Delete a hex (also removes its link and notes).
+export function canDeleteHex(role: Role): boolean {
+	return isGM(role);
+}
+
+// Add/remove members and change roles (gm/player/viewer; never owner).
 export function canManageMembers(role: Role): boolean {
-	return role === 'owner' || role === 'gm';
+	return isGM(role);
 }
 
-// Can create maps and hex links (portals / sub-maps) and rename/set the
+// Create maps and hex links (portals / sub-maps), rename maps, and set the
 // starting map.
 export function canManageMaps(role: Role): boolean {
-	return role === 'owner' || role === 'gm';
+	return isGM(role);
 }
 
-// Can write notes on hexes (private always, public ones everyone sees).
+// Delete a map. Owner only — GMs cannot.
+export function canDeleteMaps(role: Role): boolean {
+	return isOwner(role);
+}
+
+// Write notes on hexes (private always, public ones everyone sees).
 export function canAddNotes(role: Role): boolean {
 	return role !== 'viewer';
 }

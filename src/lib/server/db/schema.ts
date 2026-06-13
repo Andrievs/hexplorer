@@ -54,9 +54,9 @@ export const maps = sqliteTable('maps', {
 		.references(() => worlds.id, { onDelete: 'cascade' }),
 	name: text('name').notNull(),
 	// grid bounds in offset columns/rows, centered on hex (0,0):
-	// a 100x100 map spans cols [-50, 49] and rows [-50, 49]
-	width: integer('width').notNull().default(100),
-	height: integer('height').notNull().default(100),
+	// a 30x30 map spans cols [-15, 14] and rows [-15, 14]
+	width: integer('width').notNull().default(30),
+	height: integer('height').notNull().default(30),
 	// where the camera starts when entering this map directly
 	focusQ: integer('focus_q').notNull().default(0),
 	focusR: integer('focus_r').notNull().default(0),

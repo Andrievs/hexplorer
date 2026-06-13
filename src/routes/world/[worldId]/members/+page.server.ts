@@ -7,7 +7,7 @@ import { canManageMembers, type Role } from '$lib/roles';
 import type { Actions, PageServerLoad } from './$types';
 
 // roles that can be granted via this page ('owner' is only ever the creator)
-const ASSIGNABLE: Role[] = ['gm', 'editor', 'player', 'viewer'];
+const ASSIGNABLE: Role[] = ['gm', 'player', 'viewer'];
 
 function requireManager(worldId: string, userId: string | undefined) {
 	if (!userId) redirect(302, '/login');

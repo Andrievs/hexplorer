@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { enhance } from '$app/forms';
 	import { invalidateAll } from '$app/navigation';
-	import { canManageMaps, canManageMembers } from '$lib/roles';
+	import { canDeleteMaps, canManageMaps, canManageMembers } from '$lib/roles';
 
 	let { data, form } = $props();
 
 	const manager = $derived(canManageMaps(data.role));
+	const canDelete = $derived(canDeleteMaps(data.role));
 	// which map row is showing its rename input / actions menu
 	let renaming = $state<string | null>(null);
 	let openMenuId = $state<string | null>(null);
@@ -116,7 +117,9 @@
 									{#if !map.isStart}
 										<button onclick={() => setStart(map.id)}>Set as starting map</button>
 									{/if}
-									<button class="danger-item" onclick={() => askDelete(map)}>Delete map</button>
+									{#if canDelete}
+										<button class="danger-item" onclick={() => askDelete(map)}>Delete map</button>
+									{/if}
 								</div>
 							{/if}
 						</div>

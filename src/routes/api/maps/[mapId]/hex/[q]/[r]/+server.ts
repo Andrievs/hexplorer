@@ -4,6 +4,8 @@ import { db } from '$lib/server/db';
 import { hexes, hexLinks, notes, users, type Hex } from '$lib/server/db/schema';
 import { requireMapAccess, parseAxial } from '$lib/server/api';
 import {
+	canDeleteHex,
+	canEditDescriptions,
 	canEditHexes,
 	canReveal,
 	canSeePrivateDesc,
@@ -96,6 +98,13 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 	if (!canEditHexes(role)) error(403, 'Your role cannot edit hexes');
 	if (!inBounds(q, r, map.width, map.height)) error(400, 'Hex is outside the map bounds');
 
+	const existing = getHexRow(map.id, q, r);
+	// players (anyone who can't see unrevealed) must not touch a hex a GM has
+	// placed but not revealed — it's hidden lore
+	if (existing && !existing.revealed && !canSeeUnrevealed(role)) {
+		error(409, 'Something is already here — ask your GM to reveal it.');
+	}
+
 	const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
 	if (!body || typeof body !== 'object') error(400, 'Invalid JSON body');
 
@@ -119,12 +128,13 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 		patch.icon = v as string | null;
 	}
 	if ('publicDesc' in body) {
+		if (!canEditDescriptions(role)) error(403, 'Only the owner and GMs can edit descriptions');
 		const v = body.publicDesc;
 		if (v !== null && (typeof v !== 'string' || v.length > 20000)) error(400, 'Invalid description');
 		patch.publicDesc = (v as string | null) || null;
 	}
 	if ('privateDesc' in body) {
-		if (!canSeePrivateDesc(role)) error(403, 'Only the owner and GMs can edit private notes');
+		if (!canEditDescriptions(role)) error(403, 'Only the owner and GMs can edit descriptions');
 		const v = body.privateDesc;
 		if (v !== null && (typeof v !== 'string' || v.length > 20000)) error(400, 'Invalid description');
 		patch.privateDesc = (v as string | null) || null;
@@ -136,13 +146,15 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 	}
 
 	const now = new Date();
-	const existing = getHexRow(map.id, q, r);
 	if (existing) {
 		db.update(hexes)
 			.set({ ...patch, updatedAt: now })
 			.where(eq(hexes.id, existing.id))
 			.run();
 	} else {
+		// a player can't reveal, so their newly created hexes are revealed by
+		// default — their content is meant to be visible to the table
+		const revealed = canReveal(role) ? (patch.revealed ?? false) : true;
 		db.insert(hexes)
 			.values({
 				id: crypto.randomUUID(),
@@ -151,7 +163,8 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 				r,
 				createdAt: now,
 				updatedAt: now,
-				...patch
+				...patch,
+				revealed
 			})
 			.run();
 	}
@@ -164,7 +177,7 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 export const DELETE: RequestHandler = async ({ params, locals }) => {
 	const { map, role } = requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
-	if (!canEditHexes(role)) error(403, 'Your role cannot delete hexes');
+	if (!canDeleteHex(role)) error(403, 'Your role cannot delete hexes');
 	const hex = getHexRow(map.id, q, r);
 	if (hex) db.delete(hexes).where(eq(hexes.id, hex.id)).run();
 	return json({ ok: true });

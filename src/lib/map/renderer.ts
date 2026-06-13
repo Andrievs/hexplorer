@@ -13,7 +13,7 @@ import type { HexView } from '$lib/types';
 export interface RendererOptions {
 	width: number; // level width in hexes
 	height: number; // level height in hexes
-	showUnrevealed: boolean; // GM/editor view
+	showUnrevealed: boolean; // GM view (sees unrevealed hexes)
 	onHexClick?: (q: number, r: number) => void;
 	onHexHover?: (hex: Axial | null) => void;
 }
@@ -297,7 +297,8 @@ export class HexMapRenderer {
 		if (this.downAt && !this.dragging && this.pointers.size === 0) {
 			const w = this.screenToWorld(e.offsetX, e.offsetY);
 			const { q, r } = pixelToAxial(w.x, w.y, HEX_SIZE);
-			this.opts.onHexClick?.(q, r);
+			// ignore clicks on the empty area outside the map bounds
+			if (inBounds(q, r, this.opts.width, this.opts.height)) this.opts.onHexClick?.(q, r);
 		}
 		if (this.pointers.size === 0) {
 			this.downAt = null;

@@ -1,8 +1,25 @@
 <script lang="ts">
 	import HexMap from '$lib/map/HexMap.svelte';
 	import HexPanel from '$lib/map/HexPanel.svelte';
-	import { canManageMembers, canSeeUnrevealed } from '$lib/roles';
+	import { canEditHexes, canManageMembers, canSeeUnrevealed } from '$lib/roles';
 	import type { HexDetailView, HexView } from '$lib/types';
+
+	// a blank detail so editors can create content on an unexplored hex
+	function emptyDetail(q: number, r: number): HexDetailView {
+		return {
+			id: null,
+			q,
+			r,
+			title: null,
+			color: null,
+			icon: null,
+			revealed: false,
+			link: null,
+			publicDesc: null,
+			privateDesc: null,
+			notes: []
+		};
+	}
 
 	let { data } = $props();
 
@@ -44,7 +61,11 @@
 
 		const known = hexes.find((h) => h.q === q && h.r === r);
 		if (!known && !canSeeUnrevealed(data.role)) {
-			unexplored = true;
+			// an editor (player+) can create here; a viewer just sees fog.
+			// If a GM has secretly placed a hidden hex, the server rejects the
+			// save with an "ask your GM" message.
+			if (canEditHexes(data.role)) detail = emptyDetail(q, r);
+			else unexplored = true;
 			return;
 		}
 		detailLoading = true;
