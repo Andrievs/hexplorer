@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
 	import { goto } from '$app/navigation';
 	import {
 		canAddNotes,
@@ -11,7 +12,7 @@
 		type Role
 	} from '$lib/roles';
 	import { HEX_ICONS, ICON_NAMES } from '$lib/icons';
-	import type { HexDetailView } from '$lib/types';
+	import type { HexDetailView, HexView } from '$lib/types';
 
 	let {
 		mapId,
@@ -22,6 +23,7 @@
 		loading,
 		unexplored,
 		onUpdated,
+		onPreview,
 		onDeleted,
 		onClose
 	}: {
@@ -33,9 +35,12 @@
 		loading: boolean;
 		unexplored: boolean;
 		onUpdated: (d: HexDetailView) => void;
+		onPreview: (view: HexView) => void;
 		onDeleted: () => void;
 		onClose: () => void;
 	} = $props();
+
+	const AUTOSAVE_IDLE_MS = 60_000;
 
 	let deleteDialog = $state<HTMLDialogElement>();
 
@@ -75,20 +80,81 @@
 	let targetQ = $state(0);
 	let targetR = $state(0);
 
-	// re-seed the form whenever another hex (or fresh data) arrives
-	$effect(() => {
-		title = detail?.title ?? '';
-		color = detail?.color ?? null;
-		icon = detail?.icon ?? null;
-		publicDesc = detail?.publicDesc ?? '';
-		privateDesc = detail?.privateDesc ?? '';
-		revealed = detail?.revealed ?? false;
-		err = '';
-		linkMode = 'closed';
-	});
-
 	const hexUrl = $derived(`/api/maps/${mapId}/hex/${q}/${r}`);
 	const editor = $derived(canEditHexes(role));
+
+	// This panel is re-created per hex (keyed by the parent), so seed the form
+	// once when its detail first arrives.
+	let seeded = $state(false);
+	$effect(() => {
+		if (seeded || !detail) return;
+		title = detail.title ?? '';
+		color = detail.color ?? null;
+		icon = detail.icon ?? null;
+		publicDesc = detail.publicDesc ?? '';
+		privateDesc = detail.privateDesc ?? '';
+		revealed = detail.revealed ?? false;
+		seeded = true;
+	});
+
+	// has the form drifted from the last-saved values?
+	const dirty = $derived(
+		seeded &&
+			((title.trim() || null) !== (detail?.title ?? null) ||
+				color !== (detail?.color ?? null) ||
+				icon !== (detail?.icon ?? null) ||
+				(canEditDescriptions(role) &&
+					((publicDesc.trim() || null) !== (detail?.publicDesc ?? null) ||
+						(privateDesc.trim() || null) !== (detail?.privateDesc ?? null))) ||
+				(canReveal(role) && revealed !== !!detail?.revealed))
+	);
+
+	// new player hexes are revealed on save; mirror that in the live preview
+	const previewRevealed = $derived(detail?.id ? !!detail?.revealed : !canReveal(role));
+
+	// push the current appearance onto the map as a live preview. Called from
+	// the edit handlers (not a reactive effect) so it only fires on real user
+	// edits and can't form a render loop.
+	function emitPreview() {
+		if (!editor) return;
+		onPreview({
+			q,
+			r,
+			title: title.trim() || null,
+			color,
+			icon,
+			revealed: previewRevealed,
+			link: detail?.link ?? null
+		});
+	}
+	// autosave after a minute of no changes; the timer resets on every edit
+	$effect(() => {
+		void [title, color, icon, publicDesc, privateDesc, revealed];
+		if (!dirty) return;
+		const t = setTimeout(() => {
+			if (dirty) save();
+		}, AUTOSAVE_IDLE_MS);
+		return () => clearTimeout(t);
+	});
+
+	// autosave when the hex is deselected / switched (this instance unmounts)
+	onDestroy(() => {
+		if (dirty) void fetch(hexUrl, jsonInit('PUT', buildBody()));
+	});
+
+	function buildBody(): Record<string, unknown> {
+		const body: Record<string, unknown> = {
+			title: title.trim() || null,
+			color,
+			icon
+		};
+		if (canEditDescriptions(role)) {
+			body.publicDesc = publicDesc.trim() || null;
+			body.privateDesc = privateDesc.trim() || null;
+		}
+		if (canReveal(role)) body.revealed = revealed;
+		return body;
+	}
 
 	async function call(path: string, init?: RequestInit): Promise<unknown | null> {
 		err = '';
@@ -117,18 +183,7 @@
 
 	async function save() {
 		saving = true;
-		const body: Record<string, unknown> = {
-			title: title.trim() || null,
-			color,
-			icon
-		};
-		// descriptions are GM-only; players never send them
-		if (canEditDescriptions(role)) {
-			body.publicDesc = publicDesc.trim() || null;
-			body.privateDesc = privateDesc.trim() || null;
-		}
-		if (canReveal(role)) body.revealed = revealed;
-		const d = (await call(hexUrl, jsonInit('PUT', body))) as HexDetailView | null;
+		const d = (await call(hexUrl, jsonInit('PUT', buildBody()))) as HexDetailView | null;
 		saving = false;
 		if (d) onUpdated(d);
 	}
@@ -227,7 +282,12 @@
 			<section>
 				<label>
 					Title
-					<input bind:value={title} maxlength="120" placeholder="The Whispering Woods" />
+					<input
+						bind:value={title}
+						oninput={emitPreview}
+						maxlength="120"
+						placeholder="The Whispering Woods"
+					/>
 				</label>
 
 				<span class="field-label">Color</span>
@@ -235,7 +295,10 @@
 					<button
 						class="swatch none"
 						class:active={color === null}
-						onclick={() => (color = null)}
+						onclick={() => {
+							color = null;
+							emitPreview();
+						}}
 						title="No color"
 						aria-label="No color"
 					></button>
@@ -244,7 +307,10 @@
 							class="swatch"
 							class:active={color === c}
 							style={`background:${c}`}
-							onclick={() => (color = c)}
+							onclick={() => {
+								color = c;
+								emitPreview();
+							}}
 							title={c}
 							aria-label={`Color ${c}`}
 						></button>
@@ -253,18 +319,37 @@
 						class="custom-color"
 						type="color"
 						value={color ?? '#3a4053'}
-						oninput={(e) => (color = e.currentTarget.value)}
+						oninput={(e) => {
+							color = e.currentTarget.value;
+							emitPreview();
+						}}
 						title="Custom color"
 					/>
 				</div>
 
 				<span class="field-label">Icon</span>
 				<div class="icon-grid">
-					<button class="icon-cell" class:active={icon === null} onclick={() => (icon = null)} title="No icon">
+					<button
+						class="icon-cell"
+						class:active={icon === null}
+						onclick={() => {
+							icon = null;
+							emitPreview();
+						}}
+						title="No icon"
+					>
 						—
 					</button>
 					{#each ICON_NAMES as name (name)}
-						<button class="icon-cell" class:active={icon === name} onclick={() => (icon = name)} title={name}>
+						<button
+							class="icon-cell"
+							class:active={icon === name}
+							onclick={() => {
+								icon = name;
+								emitPreview();
+							}}
+							title={name}
+						>
 							<svg viewBox="0 0 24 24">
 								<path
 									d={HEX_ICONS[name]}

@@ -98,6 +98,13 @@
 		else hexes.push(view);
 	}
 
+	// live preview: reflect in-progress appearance edits on the map immediately
+	function handlePreview(view: HexView) {
+		const idx = hexes.findIndex((h) => h.q === view.q && h.r === view.r);
+		if (idx >= 0) hexes[idx] = view;
+		else hexes.push(view);
+	}
+
 	// hex was deleted on the server: drop it from the map (reverts to fog)
 	function handleDeleted() {
 		if (selected) {
@@ -156,18 +163,21 @@
 
 		{#if selected}
 			<aside class="panel">
-				<HexPanel
-					mapId={data.map.id}
-					role={data.role}
-					q={selected.q}
-					r={selected.r}
-					{detail}
-					loading={detailLoading}
-					{unexplored}
-					onUpdated={applyDetail}
-					onDeleted={handleDeleted}
-					onClose={closePanel}
-				/>
+				{#key `${selected.q},${selected.r}`}
+					<HexPanel
+						mapId={data.map.id}
+						role={data.role}
+						q={selected.q}
+						r={selected.r}
+						{detail}
+						loading={detailLoading}
+						{unexplored}
+						onUpdated={applyDetail}
+						onPreview={handlePreview}
+						onDeleted={handleDeleted}
+						onClose={closePanel}
+					/>
+				{/key}
 			</aside>
 		{/if}
 	</div>
