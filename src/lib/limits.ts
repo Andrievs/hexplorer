@@ -9,3 +9,5 @@ export const DEFAULT_MAP_SIZE = 30;
 export const MAX_INVITES_PER_USER = 3;
 // how long a freshly created invite link stays valid
 export const INVITE_TTL_MS = 1000 * 60 * 60; // 1 hour
+// how long a password reset link stays valid
+export const PASSWORD_RESET_TTL_MS = 1000 * 60 * 60; // 1 hour

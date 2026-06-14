@@ -43,6 +43,18 @@ export const sessions = sqliteTable('sessions', {
 	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull()
 });
 
+// One-time, short-lived password reset tokens. id is the SHA-256 of the
+// token in the link, so a DB leak can't be used to reset anyone's password.
+export const passwordResets = sqliteTable('password_resets', {
+	id: text('id').primaryKey(),
+	userId: text('user_id')
+		.notNull()
+		.references(() => users.id, { onDelete: 'cascade' }),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+	usedAt: integer('used_at', { mode: 'timestamp_ms' })
+});
+
 export const worlds = sqliteTable('worlds', {
 	id: text('id').primaryKey(),
 	name: text('name').notNull(),
@@ -149,6 +161,7 @@ export const notes = sqliteTable(
 
 export type User = typeof users.$inferSelect;
 export type Invite = typeof invites.$inferSelect;
+export type PasswordReset = typeof passwordResets.$inferSelect;
 export type World = typeof worlds.$inferSelect;
 export type WorldMember = typeof worldMembers.$inferSelect;
 // "Map" is a JS builtin, so the row type is MapRow

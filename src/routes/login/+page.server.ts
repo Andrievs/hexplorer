@@ -5,8 +5,9 @@ import { users } from '$lib/server/db/schema';
 import { verifyPassword, createSession, setSessionCookie } from '$lib/server/auth';
 import type { Actions, PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ locals }) => {
+export const load: PageServerLoad = async ({ locals, url }) => {
 	if (locals.user) redirect(302, '/');
+	return { justReset: url.searchParams.has('reset') };
 };
 
 export const actions: Actions = {
