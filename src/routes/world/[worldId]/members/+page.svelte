@@ -52,7 +52,7 @@
 				Role
 				<select name="role">
 					{#each assignable as role (role)}
-						<option value={role} selected={role === 'player'}>{role}</option>
+						<option value={role} selected={role === 'viewer'}>{role}</option>
 					{/each}
 				</select>
 			</label>

@@ -3,9 +3,10 @@ import { and, eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { hexes, hexLinks, maps, type Hex } from '$lib/server/db/schema';
 import { requireMapAccess, parseAxial } from '$lib/server/api';
-import { getMapAccess } from '$lib/server/worlds';
+import { countMaps, getMapAccess } from '$lib/server/worlds';
 import { broadcast } from '$lib/server/realtime';
 import { canManageMaps } from '$lib/roles';
+import { DEFAULT_MAP_SIZE, MAX_MAP_SIZE, MAX_MAPS_PER_WORLD } from '$lib/limits';
 import { inBounds } from '$lib/hex';
 import type { RequestHandler } from './$types';
 
@@ -49,17 +50,20 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 	if (body.mode === 'create') {
 		const name = typeof body.name === 'string' ? body.name.trim() : '';
 		if (name.length < 1 || name.length > 80) error(400, 'Map name must be 1–80 characters');
-		const width = body.width === undefined ? 100 : Number(body.width);
-		const height = body.height === undefined ? 100 : Number(body.height);
+		const width = body.width === undefined ? DEFAULT_MAP_SIZE : Number(body.width);
+		const height = body.height === undefined ? DEFAULT_MAP_SIZE : Number(body.height);
 		if (
 			!Number.isInteger(width) ||
 			!Number.isInteger(height) ||
 			width < 1 ||
 			height < 1 ||
-			width > 500 ||
-			height > 500
+			width > MAX_MAP_SIZE ||
+			height > MAX_MAP_SIZE
 		) {
-			error(400, 'Map size must be between 1×1 and 500×500');
+			error(400, `Map size must be between 1×1 and ${MAX_MAP_SIZE}×${MAX_MAP_SIZE}`);
+		}
+		if (countMaps(world.id) >= MAX_MAPS_PER_WORLD) {
+			error(400, `A world can have at most ${MAX_MAPS_PER_WORLD} maps`);
 		}
 		targetMapId = crypto.randomUUID();
 		db.insert(maps)

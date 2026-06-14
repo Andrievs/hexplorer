@@ -2,8 +2,9 @@ import { error, fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { maps, worlds } from '$lib/server/db/schema';
-import { getMembership } from '$lib/server/worlds';
+import { countMaps, getMembership } from '$lib/server/worlds';
 import { canDeleteMaps, canManageMaps } from '$lib/roles';
+import { DEFAULT_MAP_SIZE, MAX_MAP_SIZE, MAX_MAPS_PER_WORLD } from '$lib/limits';
 import { SCALE_UNITS, type ScaleUnit } from '$lib/scale';
 import type { Actions, PageServerLoad } from './$types';
 
@@ -53,8 +54,8 @@ export const actions: Actions = {
 		const name = String(form.get('name') ?? '').trim();
 		const widthRaw = form.get('width');
 		const heightRaw = form.get('height');
-		const width = widthRaw == null || widthRaw === '' ? 100 : Number(widthRaw);
-		const height = heightRaw == null || heightRaw === '' ? 100 : Number(heightRaw);
+		const width = widthRaw == null || widthRaw === '' ? DEFAULT_MAP_SIZE : Number(widthRaw);
+		const height = heightRaw == null || heightRaw === '' ? DEFAULT_MAP_SIZE : Number(heightRaw);
 		if (name.length < 1 || name.length > 80) {
 			return fail(400, { error: 'Map name must be 1–80 characters.' });
 		}
@@ -63,10 +64,13 @@ export const actions: Actions = {
 			!Number.isInteger(height) ||
 			width < 1 ||
 			height < 1 ||
-			width > 500 ||
-			height > 500
+			width > MAX_MAP_SIZE ||
+			height > MAX_MAP_SIZE
 		) {
-			return fail(400, { error: 'Map size must be between 1×1 and 500×500.' });
+			return fail(400, { error: `Map size must be between 1×1 and ${MAX_MAP_SIZE}×${MAX_MAP_SIZE}.` });
+		}
+		if (countMaps(world.id) >= MAX_MAPS_PER_WORLD) {
+			return fail(400, { error: `A world can have at most ${MAX_MAPS_PER_WORLD} maps.` });
 		}
 		db.insert(maps)
 			.values({ id: crypto.randomUUID(), worldId: world.id, name, width, height, createdAt: new Date() })

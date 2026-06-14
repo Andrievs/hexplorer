@@ -1,5 +1,6 @@
-import { and, eq } from 'drizzle-orm';
+import { and, count, eq } from 'drizzle-orm';
 import type { Role } from '$lib/roles';
+import { DEFAULT_MAP_SIZE } from '$lib/limits';
 import { db } from './db';
 import { maps, worldMembers, worlds, type MapRow, type World } from './db/schema';
 
@@ -32,6 +33,16 @@ export function getMapAccess(
 	return { map: row.map, world: row.world, role };
 }
 
+// number of worlds this user owns (caps how many they can create)
+export function countOwnedWorlds(userId: string): number {
+	return db.select({ n: count() }).from(worlds).where(eq(worlds.ownerId, userId)).get()?.n ?? 0;
+}
+
+// number of maps in a world (caps how many can be created)
+export function countMaps(worldId: string): number {
+	return db.select({ n: count() }).from(maps).where(eq(maps.worldId, worldId)).get()?.n ?? 0;
+}
+
 export function createWorld(name: string, ownerId: string): World {
 	return db.transaction((tx) => {
 		const now = new Date();
@@ -41,7 +52,7 @@ export function createWorld(name: string, ownerId: string): World {
 			.values({ id: worldId, name, ownerId, startMapId: mapId, createdAt: now })
 			.run();
 		tx.insert(maps)
-			.values({ id: mapId, worldId, name, width: 100, height: 100, createdAt: now })
+			.values({ id: mapId, worldId, name, width: DEFAULT_MAP_SIZE, height: DEFAULT_MAP_SIZE, createdAt: now })
 			.run();
 		tx.insert(worldMembers)
 			.values({ worldId, userId: ownerId, role: 'owner', createdAt: now })

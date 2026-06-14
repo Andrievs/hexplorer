@@ -175,8 +175,8 @@
 					<input name="name" required maxlength="80" placeholder="The Sunless Citadel" />
 				</label>
 				<div class="size-row">
-					<label>Width <input type="number" name="width" value="30" min="1" max="500" /></label>
-					<label>Height <input type="number" name="height" value="30" min="1" max="500" /></label>
+					<label>Width <input type="number" name="width" value="30" min="1" max="100" /></label>
+					<label>Height <input type="number" name="height" value="30" min="1" max="100" /></label>
 				</div>
 				<div class="dialog-actions">
 					<button type="button" class="secondary" onclick={() => createDialog?.close()}>Cancel</button>

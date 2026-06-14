@@ -10,7 +10,27 @@ export const users = sqliteTable('users', {
 	// selection and presence on a map); both fall back to derived values
 	nickname: text('nickname'),
 	color: text('color'),
+	// optional email, kept for account recovery only (no verification yet)
+	email: text('email'),
+	// linked Discord account id (for sign-in/verification; wired up later)
+	discordId: text('discord_id').unique(),
+	// the first account is the admin: unlimited registration invites
+	isAdmin: integer('is_admin', { mode: 'boolean' }).notNull().default(false),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+});
+
+// One-time, time-limited registration links. Like sessions, the id is the
+// SHA-256 of the token in the URL so a DB leak can't reuse a live invite.
+// A creator's quota is spent only when an invite is actually redeemed.
+export const invites = sqliteTable('invites', {
+	id: text('id').primaryKey(),
+	inviterId: text('inviter_id')
+		.notNull()
+		.references(() => users.id, { onDelete: 'cascade' }),
+	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
+	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+	redeemedByUserId: text('redeemed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+	redeemedAt: integer('redeemed_at', { mode: 'timestamp_ms' })
 });
 
 export const sessions = sqliteTable('sessions', {
@@ -128,6 +148,7 @@ export const notes = sqliteTable(
 );
 
 export type User = typeof users.$inferSelect;
+export type Invite = typeof invites.$inferSelect;
 export type World = typeof worlds.$inferSelect;
 export type WorldMember = typeof worldMembers.$inferSelect;
 // "Map" is a JS builtin, so the row type is MapRow

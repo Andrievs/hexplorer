@@ -2,7 +2,8 @@ import { fail, redirect } from '@sveltejs/kit';
 import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { worldMembers, worlds } from '$lib/server/db/schema';
-import { createWorld } from '$lib/server/worlds';
+import { countOwnedWorlds, createWorld } from '$lib/server/worlds';
+import { MAX_WORLDS_PER_USER } from '$lib/limits';
 import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
@@ -23,6 +24,9 @@ export const actions: Actions = {
 		const name = String(form.get('name') ?? '').trim();
 		if (name.length < 1 || name.length > 80) {
 			return fail(400, { error: 'World name must be 1–80 characters.' });
+		}
+		if (countOwnedWorlds(locals.user.id) >= MAX_WORLDS_PER_USER) {
+			return fail(400, { error: `You can own at most ${MAX_WORLDS_PER_USER} worlds.` });
 		}
 		const world = createWorld(name, locals.user.id);
 		redirect(302, `/world/${world.id}`);

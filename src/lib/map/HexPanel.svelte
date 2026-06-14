@@ -432,8 +432,8 @@
 						<input bind:value={newMapName} maxlength="80" placeholder="City of Brassgate" />
 					</label>
 					<div class="size-row">
-						<label>Width <input type="number" bind:value={newMapW} min="1" max="500" /></label>
-						<label>Height <input type="number" bind:value={newMapH} min="1" max="500" /></label>
+						<label>Width <input type="number" bind:value={newMapW} min="1" max="100" /></label>
+						<label>Height <input type="number" bind:value={newMapH} min="1" max="100" /></label>
 					</div>
 					<div class="link-row">
 						<button class="small" onclick={createSubMap}>Create and link</button>
