@@ -1,5 +1,5 @@
 import { error, json } from '@sveltejs/kit';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, or } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { hexes, hexLinks, notes, users, type Hex } from '$lib/server/db/schema';
 import { requireMapAccess, parseAxial } from '$lib/server/api';
@@ -42,11 +42,13 @@ function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, use
 		};
 	}
 	const link = db.select().from(hexLinks).where(eq(hexLinks.hexId, hex.id)).get();
+	// Only public notes, plus the requester's own private notes — other users'
+	// private notes are excluded in SQL so they never load into memory.
 	const noteRows = db
 		.select({ note: notes, username: users.username })
 		.from(notes)
 		.innerJoin(users, eq(notes.authorId, users.id))
-		.where(eq(notes.hexId, hex.id))
+		.where(and(eq(notes.hexId, hex.id), or(eq(notes.visibility, 'public'), eq(notes.authorId, userId))))
 		.all();
 	return {
 		id: hex.id,
@@ -67,7 +69,6 @@ function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, use
 		publicDesc: hex.publicDesc,
 		privateDesc: canSeePrivateDesc(role) ? hex.privateDesc : null,
 		notes: noteRows
-			.filter(({ note }) => note.visibility === 'public' || note.authorId === userId)
 			.map(({ note, username }) => ({
 				id: note.id,
 				author: username,

@@ -1,5 +1,5 @@
 import { json } from '@sveltejs/kit';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { hexes, hexLinks } from '$lib/server/db/schema';
 import { requireMapAccess } from '$lib/server/api';
@@ -13,10 +13,10 @@ import type { RequestHandler } from './$types';
 export const GET: RequestHandler = async ({ params, locals }) => {
 	const { map, role } = requireMapAccess(params.mapId, locals.user);
 
-	let rows = db.select().from(hexes).where(eq(hexes.mapId, map.id)).all();
-	if (!canSeeUnrevealed(role)) {
-		rows = rows.filter((h) => h.revealed);
-	}
+	const where = canSeeUnrevealed(role)
+		? eq(hexes.mapId, map.id)
+		: and(eq(hexes.mapId, map.id), eq(hexes.revealed, true));
+	const rows = db.select().from(hexes).where(where).all();
 
 	const links = db
 		.select({ link: hexLinks })
