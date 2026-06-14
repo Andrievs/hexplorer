@@ -3,12 +3,13 @@ import { eq } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { hexes, maps, notes } from '$lib/server/db/schema';
 import { getMembership } from '$lib/server/worlds';
+import { requireUser } from '$lib/server/api';
 import { canManageMembers } from '$lib/roles';
 import type { RequestHandler } from './$types';
 
 // Authors can delete their own notes; owner/GM can moderate any note.
 export const DELETE: RequestHandler = async ({ params, locals }) => {
-	if (!locals.user) error(401, 'Not logged in');
+	const user = requireUser(locals.user);
 	const row = db
 		.select({ note: notes, worldId: maps.worldId })
 		.from(notes)
@@ -17,9 +18,9 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
 		.where(eq(notes.id, params.noteId))
 		.get();
 	if (!row) error(404, 'Note not found');
-	const role = getMembership(row.worldId, locals.user.id);
+	const role = getMembership(row.worldId, user.id);
 	if (!role) error(404, 'Note not found');
-	const isAuthor = row.note.authorId === locals.user.id;
+	const isAuthor = row.note.authorId === user.id;
 	if (!isAuthor && !canManageMembers(role)) error(403, 'Not your note');
 
 	db.delete(notes).where(eq(notes.id, row.note.id)).run();

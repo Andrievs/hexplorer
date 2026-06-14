@@ -1,19 +1,20 @@
-import { error, json } from '@sveltejs/kit';
+import { json } from '@sveltejs/kit';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { maps, worldMembers, worlds } from '$lib/server/db/schema';
+import { requireUser } from '$lib/server/api';
 import { canManageMaps } from '$lib/roles';
 import type { RequestHandler } from './$types';
 
 // Maps the user could link a hex to: every map in every world where they are
 // owner or GM. Grouped by world for the link picker UI.
 export const GET: RequestHandler = async ({ locals }) => {
-	if (!locals.user) error(401, 'Not logged in');
+	const user = requireUser(locals.user);
 	const memberships = db
 		.select({ worldId: worldMembers.worldId, role: worldMembers.role, name: worlds.name })
 		.from(worldMembers)
 		.innerJoin(worlds, eq(worldMembers.worldId, worlds.id))
-		.where(eq(worldMembers.userId, locals.user.id))
+		.where(eq(worldMembers.userId, user.id))
 		.all()
 		.filter((m) => canManageMaps(m.role));
 
