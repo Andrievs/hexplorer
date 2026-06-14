@@ -3,6 +3,7 @@ import { and, eq, or } from 'drizzle-orm';
 import { db } from '$lib/server/db';
 import { hexes, hexLinks, notes, users, type Hex } from '$lib/server/db/schema';
 import { requireMapAccess, parseAxial } from '$lib/server/api';
+import { broadcast } from '$lib/server/realtime';
 import {
 	canDeleteHex,
 	canEditDescriptions,
@@ -170,6 +171,8 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 			.run();
 	}
 
+	// notify others on the map; each client refetches via the role-filtered GET
+	broadcast(map.id, 'hex', { q, r });
 	return json(buildDetail(getHexRow(map.id, q, r), q, r, role, user.id));
 };
 
@@ -181,5 +184,6 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
 	if (!canDeleteHex(role)) error(403, 'Your role cannot delete hexes');
 	const hex = getHexRow(map.id, q, r);
 	if (hex) db.delete(hexes).where(eq(hexes.id, hex.id)).run();
+	broadcast(map.id, 'hex', { q, r });
 	return json({ ok: true });
 };

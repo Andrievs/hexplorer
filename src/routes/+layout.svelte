@@ -14,7 +14,7 @@
 		<a class="brand" href="/">Hexplorer</a>
 		<div class="nav-right">
 			{#if data.user}
-				<span class="muted">{data.user.username}</span>
+				<a class="muted who" href="/settings">{data.user.name}</a>
 				<form method="POST" action="/logout">
 					<button class="secondary small">Log out</button>
 				</form>
@@ -59,6 +59,14 @@
 		display: flex;
 		align-items: center;
 		gap: 12px;
+	}
+
+	.who {
+		text-decoration: none;
+	}
+
+	.who:hover {
+		color: var(--text);
 	}
 
 	.small {

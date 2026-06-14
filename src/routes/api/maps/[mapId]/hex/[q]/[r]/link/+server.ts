@@ -4,6 +4,7 @@ import { db } from '$lib/server/db';
 import { hexes, hexLinks, maps, type Hex } from '$lib/server/db/schema';
 import { requireMapAccess, parseAxial } from '$lib/server/api';
 import { getMapAccess } from '$lib/server/worlds';
+import { broadcast } from '$lib/server/realtime';
 import { canManageMaps } from '$lib/roles';
 import { inBounds } from '$lib/hex';
 import type { RequestHandler } from './$types';
@@ -89,6 +90,7 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 		.values({ id: crypto.randomUUID(), hexId: hex.id, targetMapId, targetQ, targetR, label })
 		.run();
 
+	broadcast(map.id, 'hex', { q, r });
 	return json({ ok: true, targetMapId });
 };
 
@@ -103,5 +105,6 @@ export const DELETE: RequestHandler = async ({ params, locals }) => {
 		.where(and(eq(hexes.mapId, map.id), eq(hexes.q, q), eq(hexes.r, r)))
 		.get();
 	if (hex) db.delete(hexLinks).where(eq(hexLinks.hexId, hex.id)).run();
+	broadcast(map.id, 'hex', { q, r });
 	return json({ ok: true });
 };

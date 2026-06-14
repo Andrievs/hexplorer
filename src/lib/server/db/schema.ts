@@ -6,6 +6,10 @@ export const users = sqliteTable('users', {
 	id: text('id').primaryKey(),
 	username: text('username').notNull().unique(),
 	passwordHash: text('password_hash').notNull(),
+	// optional display name and a chosen hex colour (used to mark this user's
+	// selection and presence on a map); both fall back to derived values
+	nickname: text('nickname'),
+	color: text('color'),
 	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
 });
 

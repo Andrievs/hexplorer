@@ -11,6 +11,8 @@
 		hexes,
 		showUnrevealed,
 		selected = null,
+		selectedColor,
+		peers = [],
 		mode = 'normal',
 		measurePoints = [],
 		scale = null,
@@ -23,6 +25,8 @@
 		hexes: HexView[];
 		showUnrevealed: boolean;
 		selected?: { q: number; r: number } | null;
+		selectedColor: string;
+		peers?: Array<{ q: number; r: number; color: string }>;
 		mode?: MapMode;
 		measurePoints?: Axial[];
 		scale?: MapScale | null;
@@ -55,7 +59,11 @@
 	});
 
 	$effect(() => {
-		renderer?.setSelected(selected);
+		renderer?.setSelected(selected, selectedColor);
+	});
+
+	$effect(() => {
+		renderer?.setPeers($state.snapshot(peers) as Array<{ q: number; r: number; color: string }>);
 	});
 
 	$effect(() => {

@@ -5,7 +5,7 @@
 	import type { MapMode } from '$lib/map/renderer';
 	import type { Axial } from '$lib/hex';
 	import type { MapScale } from '$lib/scale';
-	import type { HexDetailView, HexView } from '$lib/types';
+	import type { HexDetailView, HexView, PresenceView } from '$lib/types';
 
 	// a blank detail so editors can create content on an unexplored hex
 	function emptyDetail(q: number, r: number): HexDetailView {
@@ -36,6 +36,15 @@
 
 	let mode = $state<MapMode>('normal');
 	let measurePoints = $state<Axial[]>([]);
+
+	// other players present on this map (their selection + colour), pushed over SSE
+	let peers = $state<PresenceView[]>([]);
+	// outlines drawn on the map: skip ourselves and anyone without a selection
+	const peerOutlines = $derived(
+		peers
+			.filter((p) => p.userId !== data.userId && p.q !== null && p.r !== null)
+			.map((p) => ({ q: p.q as number, r: p.r as number, color: p.color }))
+	);
 	const scale = $derived<MapScale | null>(
 		data.map.scaleAmount != null && data.map.scaleUnit
 			? { amount: data.map.scaleAmount, unit: data.map.scaleUnit }
@@ -68,7 +77,64 @@
 		selected = null;
 		detail = null;
 		unexplored = false;
+		peers = [];
 		loadHexes(mapId);
+	});
+
+	// a hex changed on the server (revealed, edited, linked, deleted). Refetch
+	// it through the role-filtered GET so visibility stays enforced in one
+	// place: present → update the tile, 404/forbidden → revert it to fog.
+	async function refreshHex(mapId: string, q: number, r: number) {
+		const res = await fetch(`/api/maps/${mapId}/hex/${q}/${r}`);
+		if (res.ok) {
+			const d: HexDetailView = await res.json();
+			const view: HexView = {
+				q: d.q,
+				r: d.r,
+				title: d.title,
+				color: d.color,
+				icon: d.icon,
+				revealed: d.revealed,
+				link: d.link
+			};
+			const idx = hexes.findIndex((h) => h.q === q && h.r === r);
+			if (idx >= 0) hexes[idx] = view;
+			else hexes.push(view);
+		} else if (res.status === 404 || res.status === 403) {
+			hexes = hexes.filter((h) => !(h.q === q && h.r === r));
+		}
+	}
+
+	// live updates: subscribe to this map's event stream while it's open
+	$effect(() => {
+		const mapId = data.map.id;
+		const es = new EventSource(`/api/maps/${mapId}/events`);
+		es.addEventListener('hex', (e) => {
+			const { q, r } = JSON.parse((e as MessageEvent).data);
+			refreshHex(mapId, q, r);
+		});
+		es.addEventListener('presence', (e) => {
+			peers = JSON.parse((e as MessageEvent).data) as PresenceView[];
+		});
+		return () => es.close();
+	});
+
+	// tell other players which hex we have selected (or that we've cleared it)
+	async function postSelection(mapId: string, q: number | null, r: number | null) {
+		try {
+			await fetch(`/api/maps/${mapId}/presence`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ q, r })
+			});
+		} catch {
+			// presence is best-effort; ignore network hiccups
+		}
+	}
+
+	$effect(() => {
+		const sel = selected;
+		postSelection(data.map.id, sel?.q ?? null, sel?.r ?? null);
 	});
 
 	async function handleHexClick(q: number, r: number) {
@@ -179,6 +245,8 @@
 				{hexes}
 				showUnrevealed={canSeeUnrevealed(data.role)}
 				selected={mode === 'measure' ? null : selected}
+				selectedColor={data.userColor}
+				peers={peerOutlines}
 				{mode}
 				{measurePoints}
 				{scale}
@@ -192,7 +260,23 @@
 			<div class="coords">{hovered.q}, {hovered.r}</div>
 		{/if}
 
-		<div class="tools">
+		{#if peers.length > 0}
+			<div class="presence">
+				{#each peers as p (p.userId)}
+					<div class="peer" title={p.userId === data.userId ? `${p.nickname} (you)` : p.nickname}>
+						<span class="avatar" style={`border-color:${p.color}`}>
+							<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+								<circle cx="12" cy="8" r="4" />
+								<path d="M4 21a8 8 0 0 1 16 0Z" />
+							</svg>
+						</span>
+						<span class="peer-name">{p.nickname}</span>
+					</div>
+				{/each}
+			</div>
+		{/if}
+
+		<div class="tools" class:shifted={!!selected}>
 			<button
 				class="tool"
 				class:active={mode === 'normal'}
@@ -325,10 +409,65 @@
 
 	.tools {
 		position: absolute;
-		left: 8px;
+		right: 8px;
 		bottom: 8px;
 		display: flex;
 		gap: 6px;
+	}
+
+	/* keep the tools clear of the detail panel (right edge) while it's open */
+	.tools.shifted {
+		right: calc(min(360px, 100%) + 16px);
+	}
+
+	.presence {
+		position: absolute;
+		left: 8px;
+		bottom: 8px;
+		display: flex;
+		gap: 10px;
+		max-width: calc(100% - 100px);
+		flex-wrap: wrap;
+		pointer-events: none;
+	}
+
+	.peer {
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		gap: 3px;
+		width: 52px;
+	}
+
+	.avatar {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		width: 40px;
+		height: 40px;
+		border-radius: 99px;
+		border: 2px solid var(--border);
+		background: color-mix(in srgb, var(--panel) 88%, transparent);
+		overflow: hidden;
+	}
+
+	.avatar svg {
+		width: 30px;
+		height: 30px;
+		color: var(--muted);
+		margin-top: 4px;
+	}
+
+	.peer-name {
+		max-width: 52px;
+		font-size: 11px;
+		line-height: 1.2;
+		text-align: center;
+		color: var(--text);
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		text-shadow: 0 1px 2px var(--bg);
 	}
 
 	.tool {
@@ -371,6 +510,11 @@
 			width: 100%;
 			border-left: none;
 			border-top: 1px solid var(--border);
+		}
+
+		/* the panel is a bottom sheet here, not a right rail — don't shift */
+		.tools.shifted {
+			right: 8px;
 		}
 	}
 </style>

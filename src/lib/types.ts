@@ -58,3 +58,13 @@ export interface MemberView {
 	username: string;
 	role: Role;
 }
+
+// A user currently present on a map (via the live SSE connection), with the
+// hex they have selected (if any). Broadcast to everyone on the map.
+export interface PresenceView {
+	userId: string;
+	nickname: string;
+	color: string;
+	q: number | null;
+	r: number | null;
+}

@@ -84,7 +84,10 @@ export class HexMapRenderer {
 
 	private hexByKey = new Map<number, HexView>();
 	private selected: { q: number; r: number } | null = null;
+	private selectedColor: string = COLORS.selected; // the current user's colour
 	private hovered: Axial | null = null;
+	// other players' current selections, outlined in each player's colour
+	private peers: Array<{ q: number; r: number; color: string }> = [];
 
 	// measuring tool: a polyline of hexes with per-segment distance labels
 	private mode: MapMode = 'normal';
@@ -183,8 +186,14 @@ export class HexMapRenderer {
 		this.requestRender();
 	}
 
-	setSelected(sel: { q: number; r: number } | null) {
+	setSelected(sel: { q: number; r: number } | null, color?: string) {
 		this.selected = sel;
+		if (color) this.selectedColor = color;
+		this.requestRender();
+	}
+
+	setPeers(peers: Array<{ q: number; r: number; color: string }>) {
+		this.peers = peers;
 		this.requestRender();
 	}
 
@@ -450,7 +459,23 @@ export class HexMapRenderer {
 			}
 		}
 
-		// pass 2: hover and selection outlines above the hex borders
+		// selection outline width, shared by the local selection and peers so
+		// every player's ring is the same size
+		const selectWidth = Math.max(2, 3 * this.zoom * 0.75);
+
+		// pass 2: other players' selections, outlined in each player's colour.
+		// Drawn before the local selection so that when we share a hex, our own
+		// colour (same size) paints over theirs.
+		if (this.peers.length > 0) {
+			ctx.lineWidth = selectWidth;
+			for (const peer of this.peers) {
+				this.tracePolygon(peer.q, peer.r);
+				ctx.strokeStyle = peer.color;
+				ctx.stroke();
+			}
+		}
+
+		// hover and selection outlines above the hex borders
 		if (
 			this.hovered &&
 			!(this.hovered.q === this.selected?.q && this.hovered.r === this.selected?.r)
@@ -462,8 +487,8 @@ export class HexMapRenderer {
 		}
 		if (this.selected) {
 			this.tracePolygon(this.selected.q, this.selected.r);
-			ctx.strokeStyle = COLORS.selected;
-			ctx.lineWidth = Math.max(2, 3 * this.zoom * 0.75);
+			ctx.strokeStyle = this.selectedColor;
+			ctx.lineWidth = selectWidth;
 			ctx.stroke();
 		}
 

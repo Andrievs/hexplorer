@@ -1,5 +1,6 @@
 import { error, redirect } from '@sveltejs/kit';
 import { getMapAccess } from '$lib/server/worlds';
+import { userColor } from '$lib/server/identity';
 import { inBounds } from '$lib/hex';
 import type { PageServerLoad } from './$types';
 
@@ -38,6 +39,8 @@ export const load: PageServerLoad = async ({ params, locals, url }) => {
 		},
 		world: { id: world.id, name: world.name, startMapId: world.startMapId },
 		role,
+		userId: locals.user.id,
+		userColor: userColor(locals.user),
 		focus: { q: focusQ, r: focusR }
 	};
 };
