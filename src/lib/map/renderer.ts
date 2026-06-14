@@ -11,7 +11,7 @@ import { HEX_ICONS } from '$lib/icons';
 import { formatDistance, type MapScale } from '$lib/scale';
 import type { HexView } from '$lib/types';
 
-export type MapMode = 'normal' | 'measure';
+export type MapMode = 'normal' | 'measure' | 'reveal' | 'ping';
 
 export interface RendererOptions {
 	width: number; // level width in hexes
@@ -20,6 +20,10 @@ export interface RendererOptions {
 	onHexClick?: (q: number, r: number) => void;
 	onHexHover?: (hex: Axial | null) => void;
 	onContextMenu?: () => void; // right-click (used to clear measurements)
+	// reveal-brush paint stroke (reveal mode): start, each hex dragged over, end
+	onPaintStart?: (q: number, r: number) => void;
+	onPaint?: (q: number, r: number) => void;
+	onPaintEnd?: () => void;
 }
 
 const HEX_SIZE = 36; // hex corner radius in world units
@@ -48,8 +52,16 @@ const COLORS = {
 	hover: 'rgba(232, 230, 223, 0.45)',
 	link: '#7fa7e0',
 	measure: '#e8e6df',
-	measureLabelBg: 'rgba(10, 12, 18, 0.8)'
+	measureLabelBg: 'rgba(10, 12, 18, 0.8)',
+	// reveal brush (only shown while the tool is active): state is shown with
+	// luminance + an opaque ring, not a hue tint, so it stays legible over any
+	// hex colour. Hidden hexes darken; revealed ones get a bright ring.
+	revealHiddenWash: 'rgba(8, 10, 16, 0.58)',
+	revealMark: '#ffd24a'
 };
+
+const PING_MS = 1100; // ping ring lifetime
+const PING_MAX_R = 2.6; // peak ring radius, in hex-size units
 
 const iconPaths = new Map<string, Path2D>();
 function iconPath(name: string): Path2D | null {
@@ -93,6 +105,14 @@ export class HexMapRenderer {
 	private mode: MapMode = 'normal';
 	private measurePoints: Axial[] = [];
 	private measureScale: MapScale | null = null;
+
+	// reveal brush: active stroke and the last hex painted (to fire once per cell)
+	private painting = false;
+	private lastPaintKey = 0;
+
+	// active ping rings (world centre + colour + start time); animated separately
+	private pings: Array<{ x: number; y: number; color: string; start: number }> = [];
+	private pingRAF = false;
 
 	// camera: world point at the canvas center, and zoom factor
 	private camX = 0;
@@ -167,8 +187,39 @@ export class HexMapRenderer {
 
 	setMode(mode: MapMode) {
 		this.mode = mode;
-		this.canvas.style.cursor = mode === 'measure' ? 'crosshair' : 'grab';
+		if (this.painting) {
+			this.painting = false;
+			this.opts.onPaintEnd?.();
+		}
+		this.canvas.style.cursor =
+			mode === 'measure' || mode === 'ping' ? 'crosshair' : mode === 'reveal' ? 'cell' : 'grab';
+		this.requestRender(); // toggle the reveal tints on/off
 	}
+
+	// queue a ping ring centred on a hex; drives a short animation loop
+	addPing(q: number, r: number, color: string) {
+		const c = axialToPixel(q, r, HEX_SIZE);
+		this.pings.push({ x: c.x, y: c.y, color, start: performance.now() });
+		if (!this.pingRAF) {
+			this.pingRAF = true;
+			requestAnimationFrame(this.animatePings);
+		}
+	}
+
+	private animatePings = () => {
+		if (this.destroyed) {
+			this.pingRAF = false;
+			return;
+		}
+		const now = performance.now();
+		this.pings = this.pings.filter((p) => now - p.start < PING_MS);
+		this.render();
+		if (this.pings.length > 0) {
+			requestAnimationFrame(this.animatePings);
+		} else {
+			this.pingRAF = false;
+		}
+	};
 
 	setMeasure(points: Axial[], scale: MapScale | null) {
 		this.measurePoints = points;
@@ -260,6 +311,13 @@ export class HexMapRenderer {
 
 	// ---- input ------------------------------------------------------------
 
+	// hex under a screen point, or null when outside the level bounds
+	private hexAt(sx: number, sy: number): Axial | null {
+		const w = this.screenToWorld(sx, sy);
+		const a = pixelToAxial(w.x, w.y, HEX_SIZE);
+		return inBounds(a.q, a.r, this.opts.width, this.opts.height) ? a : null;
+	}
+
 	private onPointerDown = (e: PointerEvent) => {
 		try {
 			this.canvas.setPointerCapture(e.pointerId);
@@ -267,10 +325,24 @@ export class HexMapRenderer {
 			// synthetic events have no active pointer; capture is best-effort
 		}
 		this.pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+
+		// reveal brush: a single-finger drag paints instead of panning
+		if (this.mode === 'reveal' && this.pointers.size === 1) {
+			this.downAt = null;
+			const a = this.hexAt(e.offsetX, e.offsetY);
+			this.painting = !!a;
+			if (a) {
+				this.lastPaintKey = hexKey(a.q, a.r);
+				this.opts.onPaintStart?.(a.q, a.r);
+			}
+			return;
+		}
+
 		if (this.pointers.size === 1) {
 			this.downAt = { x: e.offsetX, y: e.offsetY };
 			this.dragging = false;
 		} else if (this.pointers.size === 2) {
+			this.painting = false; // a second finger means pan/zoom, not paint
 			const [a, b] = [...this.pointers.values()];
 			this.pinchStartDist = Math.hypot(a.x - b.x, a.y - b.y);
 			this.pinchStartZoom = this.zoom;
@@ -301,6 +373,22 @@ export class HexMapRenderer {
 
 	private onPointerMove = (e: PointerEvent) => {
 		const prev = this.pointers.get(e.pointerId);
+
+		// reveal brush: report each new hex the drag enters, once per cell
+		if (this.mode === 'reveal' && this.painting && this.pointers.size === 1) {
+			this.pointers.set(e.pointerId, { x: e.offsetX, y: e.offsetY });
+			this.updateHover(e.offsetX, e.offsetY);
+			const a = this.hexAt(e.offsetX, e.offsetY);
+			if (a) {
+				const k = hexKey(a.q, a.r);
+				if (k !== this.lastPaintKey) {
+					this.lastPaintKey = k;
+					this.opts.onPaint?.(a.q, a.r);
+				}
+			}
+			return;
+		}
+
 		if (!prev) {
 			// no buttons down: plain mouse hover
 			this.updateHover(e.offsetX, e.offsetY);
@@ -333,6 +421,15 @@ export class HexMapRenderer {
 	private onPointerUp = (e: PointerEvent) => {
 		this.pointers.delete(e.pointerId);
 		if (this.pointers.size < 2) this.pinchStartDist = 0;
+
+		// finishing a reveal-brush stroke: flush it once all fingers are up
+		if (this.painting && this.pointers.size === 0) {
+			this.painting = false;
+			this.downAt = null;
+			this.opts.onPaintEnd?.();
+			return;
+		}
+
 		if (this.downAt && !this.dragging && this.pointers.size === 0) {
 			const w = this.screenToWorld(e.offsetX, e.offsetY);
 			const { q, r } = pixelToAxial(w.x, w.y, HEX_SIZE);
@@ -388,6 +485,7 @@ export class HexMapRenderer {
 		const screenHexR = HEX_SIZE * this.zoom;
 		const drawIcons = screenHexR >= ICON_MIN_PX;
 		const drawTitles = screenHexR >= TITLE_MIN_PX;
+		const reveal = this.mode === 'reveal'; // tint cells by revealed state
 		// titles are collected during pass 1 and drawn last, on top of every
 		// border — otherwise neighbouring strokes and the selection outline
 		// paint over the text
@@ -456,6 +554,11 @@ export class HexMapRenderer {
 				ctx.strokeStyle = COLORS.fogGrid;
 				ctx.lineWidth = Math.max(1, this.zoom * 0.8);
 				ctx.stroke(fogPath);
+				// fog is hidden by definition — darken it with the reveal brush
+				if (reveal) {
+					ctx.fillStyle = COLORS.revealHiddenWash;
+					ctx.fill(fogPath);
+				}
 			}
 		}
 
@@ -511,6 +614,33 @@ export class HexMapRenderer {
 		}
 
 		this.drawMeasure();
+		this.drawPings();
+	}
+
+	// expanding rings from each active ping's hex centre, fading as they grow
+	private drawPings() {
+		if (this.pings.length === 0) return;
+		const ctx = this.ctx;
+		const now = performance.now();
+		const maxR = HEX_SIZE * PING_MAX_R * this.zoom;
+		for (const p of this.pings) {
+			const t = (now - p.start) / PING_MS;
+			if (t < 0 || t >= 1) continue;
+			const s = this.worldToScreen(p.x, p.y);
+			// two rings, the second trailing, both easing outward and fading
+			ctx.strokeStyle = p.color;
+			for (const lag of [0, 0.18]) {
+				const tt = t - lag;
+				if (tt <= 0) continue;
+				const eased = 1 - (1 - tt) * (1 - tt); // ease-out
+				ctx.globalAlpha = (1 - tt) * 0.9;
+				ctx.lineWidth = Math.max(2, 3 * this.zoom * 0.75) * (1 - tt);
+				ctx.beginPath();
+				ctx.arc(s.x, s.y, Math.max(1, eased * maxR), 0, Math.PI * 2);
+				ctx.stroke();
+			}
+		}
+		ctx.globalAlpha = 1;
 	}
 
 	// the measuring polyline: a line through the clicked hex centers, dots at
@@ -555,7 +685,8 @@ export class HexMapRenderer {
 		}
 	}
 
-	private tracePolygon(q: number, r: number) {
+	// trace a hex outline; `scale` < 1 insets the polygon toward its center
+	private tracePolygon(q: number, r: number, scale = 1) {
 		const ctx = this.ctx;
 		const k = this.zoom;
 		const ox = this.cssWidth / 2 - this.camX * k;
@@ -563,9 +694,9 @@ export class HexMapRenderer {
 		const cx = HEX_SIZE * 1.5 * q;
 		const cy = HEX_SIZE * (SQRT3 * 0.5 * q + SQRT3 * r);
 		ctx.beginPath();
-		ctx.moveTo((cx + CORNER_DX[0]) * k + ox, (cy + CORNER_DY[0]) * k + oy);
+		ctx.moveTo((cx + CORNER_DX[0] * scale) * k + ox, (cy + CORNER_DY[0] * scale) * k + oy);
 		for (let i = 1; i < 6; i++) {
-			ctx.lineTo((cx + CORNER_DX[i]) * k + ox, (cy + CORNER_DY[i]) * k + oy);
+			ctx.lineTo((cx + CORNER_DX[i] * scale) * k + ox, (cy + CORNER_DY[i] * scale) * k + oy);
 		}
 		ctx.closePath();
 	}
@@ -658,8 +789,22 @@ export class HexMapRenderer {
 			ctx.stroke();
 		}
 
-		// GM view: hex exists but players still see fog — drape a veil
-		if (this.opts.showUnrevealed && !hex.revealed) {
+		// reveal brush active: show state with luminance + an opaque ring so it
+		// reads over any hex colour. Hidden hexes darken; revealed ones keep
+		// their colour and get a bright inset ring.
+		if (this.mode === 'reveal') {
+			if (hex.revealed) {
+				this.tracePolygon(hex.q, hex.r, 0.8);
+				ctx.strokeStyle = COLORS.revealMark;
+				ctx.lineWidth = Math.max(2, 2.5 * this.zoom * 0.75);
+				ctx.stroke();
+			} else {
+				this.tracePolygon(hex.q, hex.r);
+				ctx.fillStyle = COLORS.revealHiddenWash;
+				ctx.fill();
+			}
+		} else if (this.opts.showUnrevealed && !hex.revealed) {
+			// GM view: hex exists but players still see fog — drape a veil
 			this.tracePolygon(hex.q, hex.r);
 			ctx.fillStyle = 'rgba(160, 170, 200, 0.22)';
 			ctx.fill();
@@ -706,6 +851,13 @@ export class HexMapRenderer {
 			const sy = (HEX_SIZE * SQRT3 * this.zoom) / this.gridTileH;
 			grid.setTransform(this.setMatrix(sx, sy, origin.x, origin.y));
 			ctx.fillStyle = grid;
+			ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
+		}
+
+		// far-mode reveal brush: darken the hidden area (revealed content hexes
+		// keep their colour and get a ring on top in drawContentHex)
+		if (this.mode === 'reveal') {
+			ctx.fillStyle = COLORS.revealHiddenWash;
 			ctx.fillRect(p0.x, p0.y, p1.x - p0.x, p1.y - p0.y);
 		}
 	}

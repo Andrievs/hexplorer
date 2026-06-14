@@ -18,7 +18,10 @@
 		scale = null,
 		onHexClick,
 		onHexHover,
-		onContextMenu
+		onContextMenu,
+		onPaintStart,
+		onPaint,
+		onPaintEnd
 	}: {
 		map: MapMeta;
 		focus: { q: number; r: number };
@@ -33,7 +36,15 @@
 		onHexClick?: (q: number, r: number) => void;
 		onHexHover?: (hex: { q: number; r: number } | null) => void;
 		onContextMenu?: () => void;
+		onPaintStart?: (q: number, r: number) => void;
+		onPaint?: (q: number, r: number) => void;
+		onPaintEnd?: () => void;
 	} = $props();
+
+	// called by the parent when a ping arrives over SSE
+	export function addPing(q: number, r: number, color: string) {
+		renderer?.addPing(q, r, color);
+	}
 
 	let canvas: HTMLCanvasElement;
 	let renderer: HexMapRenderer | null = null;
@@ -45,7 +56,10 @@
 			showUnrevealed,
 			onHexClick: (q, r) => onHexClick?.(q, r),
 			onHexHover: (hex) => onHexHover?.(hex),
-			onContextMenu: () => onContextMenu?.()
+			onContextMenu: () => onContextMenu?.(),
+			onPaintStart: (q, r) => onPaintStart?.(q, r),
+			onPaint: (q, r) => onPaint?.(q, r),
+			onPaintEnd: () => onPaintEnd?.()
 		});
 		renderer.focusOn(focus.q, focus.r);
 		return () => {

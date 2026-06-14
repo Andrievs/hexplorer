@@ -1,7 +1,7 @@
 <script lang="ts">
 	import HexMap from '$lib/map/HexMap.svelte';
 	import HexPanel from '$lib/map/HexPanel.svelte';
-	import { canEditHexes, canManageMembers, canSeeUnrevealed } from '$lib/roles';
+	import { canEditHexes, canManageMembers, canReveal, canSeeUnrevealed } from '$lib/roles';
 	import type { MapMode } from '$lib/map/renderer';
 	import type { Axial } from '$lib/hex';
 	import type { MapScale } from '$lib/scale';
@@ -37,6 +37,9 @@
 	let mode = $state<MapMode>('normal');
 	let measurePoints = $state<Axial[]>([]);
 
+	// component ref so SSE pings can drive the renderer's animation
+	let hexMap = $state<ReturnType<typeof HexMap> | undefined>();
+
 	// other players present on this map (their selection + colour), pushed over SSE
 	let peers = $state<PresenceView[]>([]);
 	// outlines drawn on the map: skip ourselves and anyone without a selection
@@ -54,11 +57,68 @@
 	function setMode(next: MapMode) {
 		mode = next;
 		measurePoints = []; // switching modes clears measurements
-		if (next === 'measure') closePanel();
+		if (next !== 'normal') closePanel(); // any tool closes the detail panel
 	}
 
 	function clearMeasure() {
 		measurePoints = [];
+	}
+
+	// ---- reveal brush (GM/owner) ------------------------------------------
+	// One drag = one operation: it reveals if it starts on a hidden hex, hides
+	// if it starts on a revealed one. We apply optimistically while painting,
+	// then send the whole stroke and let the broadcast reconcile content.
+	let paintReveal = true;
+	let paintCoords: Array<{ q: number; r: number }> = [];
+	let paintSeen = new Set<number>();
+
+	function localRevealed(q: number, r: number): boolean {
+		return hexes.find((h) => h.q === q && h.r === r)?.revealed ?? false;
+	}
+
+	function applyReveal(q: number, r: number, revealed: boolean) {
+		// only flip hexes that exist; an empty fog cell has nothing to toggle
+		const idx = hexes.findIndex((h) => h.q === q && h.r === r);
+		if (idx >= 0) hexes[idx] = { ...hexes[idx], revealed };
+	}
+
+	function paintHex(q: number, r: number) {
+		const key = q * 8192 + r;
+		if (paintSeen.has(key)) return;
+		paintSeen.add(key);
+		paintCoords.push({ q, r });
+		applyReveal(q, r, paintReveal);
+	}
+
+	function handlePaintStart(q: number, r: number) {
+		paintReveal = !localRevealed(q, r); // start hidden → reveal; revealed → hide
+		paintCoords = [];
+		paintSeen = new Set();
+		paintHex(q, r);
+	}
+
+	async function handlePaintEnd() {
+		if (paintCoords.length === 0) return;
+		const body = { revealed: paintReveal, hexes: paintCoords };
+		paintCoords = [];
+		await fetch(`/api/maps/${data.map.id}/reveal`, {
+			method: 'POST',
+			headers: { 'content-type': 'application/json' },
+			body: JSON.stringify(body)
+		});
+	}
+
+	// ---- ping -------------------------------------------------------------
+	async function postPing(q: number, r: number) {
+		try {
+			await fetch(`/api/maps/${data.map.id}/ping`, {
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ q, r })
+			});
+		} catch {
+			// pings are best-effort
+		}
 	}
 
 	async function loadHexes(mapId: string) {
@@ -116,6 +176,10 @@
 		es.addEventListener('presence', (e) => {
 			peers = JSON.parse((e as MessageEvent).data) as PresenceView[];
 		});
+		es.addEventListener('ping', (e) => {
+			const { q, r, color } = JSON.parse((e as MessageEvent).data);
+			hexMap?.addPing(q, r, color);
+		});
 		return () => es.close();
 	});
 
@@ -138,6 +202,10 @@
 	});
 
 	async function handleHexClick(q: number, r: number) {
+		if (mode === 'ping') {
+			postPing(q, r); // others (and we) see an expanding ring here
+			return;
+		}
 		if (mode === 'measure') {
 			// add a point to the measuring polyline (ignore a repeat of the last)
 			const last = measurePoints[measurePoints.length - 1];
@@ -240,6 +308,7 @@
 	<div class="map-area">
 		{#key data.map.id}
 			<HexMap
+				bind:this={hexMap}
 				map={data.map}
 				focus={data.focus}
 				{hexes}
@@ -253,6 +322,9 @@
 				onHexClick={handleHexClick}
 				onHexHover={(hex) => (hovered = hex)}
 				onContextMenu={clearMeasure}
+				onPaintStart={handlePaintStart}
+				onPaint={paintHex}
+				onPaintEnd={handlePaintEnd}
 			/>
 		{/key}
 
@@ -290,6 +362,35 @@
 					<path d="M14 10V4a2 2 0 0 0-2-2 2 2 0 0 0-2 2v2" />
 					<path d="M10 10.5V6a2 2 0 0 0-2-2 2 2 0 0 0-2 2v8" />
 					<path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15" />
+				</svg>
+			</button>
+			{#if canReveal(data.role)}
+				<button
+					class="tool"
+					class:active={mode === 'reveal'}
+					aria-label="Reveal brush"
+					aria-pressed={mode === 'reveal'}
+					title="Reveal brush — drag over hexes to reveal or hide them (revealed are ringed, hidden are dimmed)"
+					onclick={() => setMode('reveal')}
+				>
+					<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+						<path d="M9.06 11.9l8.07-8.06a2.85 2.85 0 1 1 4.03 4.03l-8.06 8.08" />
+						<path d="M7.07 14.94c-1.66 0-3 1.35-3 3.02 0 1.33-2.5 1.52-2 2.02 1.08 1.1 2.49 2.02 4 2.02 2.2 0 4-1.8 4-4.04a3.01 3.01 0 0 0-3-3.02z" />
+					</svg>
+				</button>
+			{/if}
+			<button
+				class="tool"
+				class:active={mode === 'ping'}
+				aria-label="Ping"
+				aria-pressed={mode === 'ping'}
+				title="Ping — click a hex to flash a ring everyone on the map can see"
+				onclick={() => setMode('ping')}
+			>
+				<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+					<circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none" />
+					<circle cx="12" cy="12" r="5.5" />
+					<circle cx="12" cy="12" r="9.5" opacity="0.5" />
 				</svg>
 			</button>
 			<button
