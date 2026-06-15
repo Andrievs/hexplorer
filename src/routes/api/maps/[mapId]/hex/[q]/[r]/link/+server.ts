@@ -10,24 +10,25 @@ import { DEFAULT_MAP_SIZE, MAX_MAP_SIZE, MAX_MAPS_PER_WORLD } from '$lib/limits'
 import { inBounds } from '$lib/hex';
 import type { RequestHandler } from './$types';
 
-function getOrCreateHex(mapId: string, q: number, r: number): Hex {
-	const existing = db
-		.select()
-		.from(hexes)
-		.where(and(eq(hexes.mapId, mapId), eq(hexes.q, q), eq(hexes.r, r)))
-		.get();
+async function getOrCreateHex(mapId: string, q: number, r: number): Promise<Hex> {
+	const existing = (
+		await db
+			.select()
+			.from(hexes)
+			.where(and(eq(hexes.mapId, mapId), eq(hexes.q, q), eq(hexes.r, r)))
+	)[0];
 	if (existing) return existing;
 	const now = new Date();
 	const id = crypto.randomUUID();
-	db.insert(hexes).values({ id, mapId, q, r, createdAt: now, updatedAt: now }).run();
-	return db.select().from(hexes).where(eq(hexes.id, id)).get()!;
+	await db.insert(hexes).values({ id, mapId, q, r, createdAt: now, updatedAt: now });
+	return (await db.select().from(hexes).where(eq(hexes.id, id)))[0]!;
 }
 
 // Create or replace the link on a hex. Either creates a brand-new map in the
 // same world, or points at an existing map the requester also manages (which
 // is how portals between worlds work).
 export const POST: RequestHandler = async ({ params, locals, request }) => {
-	const { map, world, role, user } = requireMapAccess(params.mapId, locals.user);
+	const { map, world, role, user } = await requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
 	if (!canManageMaps(role)) error(403, 'Only the owner and GMs can create links');
 	if (!inBounds(q, r, map.width, map.height)) error(400, 'Hex is outside the map bounds');
@@ -62,16 +63,16 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 		) {
 			error(400, `Map size must be between 1×1 and ${MAX_MAP_SIZE}×${MAX_MAP_SIZE}`);
 		}
-		if (countMaps(world.id) >= MAX_MAPS_PER_WORLD) {
+		if ((await countMaps(world.id)) >= MAX_MAPS_PER_WORLD) {
 			error(400, `A world can have at most ${MAX_MAPS_PER_WORLD} maps`);
 		}
 		targetMapId = crypto.randomUUID();
-		db.insert(maps)
-			.values({ id: targetMapId, worldId: world.id, name, width, height, createdAt: new Date() })
-			.run();
+		await db
+			.insert(maps)
+			.values({ id: targetMapId, worldId: world.id, name, width, height, createdAt: new Date() });
 	} else if (body.mode === 'existing') {
 		if (typeof body.targetMapId !== 'string') error(400, 'Missing target map');
-		const target = getMapAccess(body.targetMapId, user.id);
+		const target = await getMapAccess(body.targetMapId, user.id);
 		if (!target || !canManageMaps(target.role)) {
 			error(403, 'You must be owner or GM of the target map');
 		}
@@ -88,27 +89,28 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 		error(400, 'mode must be "create" or "existing"');
 	}
 
-	const hex = getOrCreateHex(map.id, q, r);
-	db.delete(hexLinks).where(eq(hexLinks.hexId, hex.id)).run();
-	db.insert(hexLinks)
-		.values({ id: crypto.randomUUID(), hexId: hex.id, targetMapId, targetQ, targetR, label })
-		.run();
+	const hex = await getOrCreateHex(map.id, q, r);
+	await db.delete(hexLinks).where(eq(hexLinks.hexId, hex.id));
+	await db
+		.insert(hexLinks)
+		.values({ id: crypto.randomUUID(), hexId: hex.id, targetMapId, targetQ, targetR, label });
 
 	broadcast(map.id, 'hex', { q, r });
 	return json({ ok: true, targetMapId });
 };
 
 export const DELETE: RequestHandler = async ({ params, locals }) => {
-	const { map, role } = requireMapAccess(params.mapId, locals.user);
+	const { map, role } = await requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
 	if (!canManageMaps(role)) error(403, 'Only the owner and GMs can remove links');
 
-	const hex = db
-		.select()
-		.from(hexes)
-		.where(and(eq(hexes.mapId, map.id), eq(hexes.q, q), eq(hexes.r, r)))
-		.get();
-	if (hex) db.delete(hexLinks).where(eq(hexLinks.hexId, hex.id)).run();
+	const hex = (
+		await db
+			.select()
+			.from(hexes)
+			.where(and(eq(hexes.mapId, map.id), eq(hexes.q, q), eq(hexes.r, r)))
+	)[0];
+	if (hex) await db.delete(hexLinks).where(eq(hexLinks.hexId, hex.id));
 	broadcast(map.id, 'hex', { q, r });
 	return json({ ok: true });
 };

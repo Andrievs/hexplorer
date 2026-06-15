@@ -6,7 +6,7 @@ import type { RequestHandler } from './$types';
 // Update which hex the current user has selected on this map, then broadcast
 // presence to everyone watching. {q,r} or null to clear.
 export const POST: RequestHandler = async ({ params, locals, request }) => {
-	const { map, user } = requireMapAccess(params.mapId, locals.user);
+	const { map, user } = await requireMapAccess(params.mapId, locals.user);
 	const body = (await request.json().catch(() => null)) as { q?: unknown; r?: unknown } | null;
 
 	let q: number | null = null;

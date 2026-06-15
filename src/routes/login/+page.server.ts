@@ -16,12 +16,12 @@ export const actions: Actions = {
 		const username = String(form.get('username') ?? '').trim();
 		const password = String(form.get('password') ?? '');
 
-		const user = db.select().from(users).where(eq(users.username, username)).get();
+		const user = (await db.select().from(users).where(eq(users.username, username)))[0];
 		if (!user || !verifyPassword(password, user.passwordHash)) {
 			return fail(400, { username, error: 'Wrong username or password.' });
 		}
 
-		const { token, expiresAt } = createSession(user.id);
+		const { token, expiresAt } = await createSession(user.id);
 		setSessionCookie(cookies, token, expiresAt);
 		redirect(302, '/');
 	}

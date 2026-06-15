@@ -9,7 +9,7 @@ export const load: PageServerLoad = async () => {
 export const actions: Actions = {
 	default: async ({ cookies }) => {
 		const token = cookies.get('session');
-		if (token) invalidateSession(token);
+		if (token) await invalidateSession(token);
 		clearSessionCookie(cookies);
 		redirect(302, '/login');
 	}

@@ -4,12 +4,13 @@ import { DEFAULT_MAP_SIZE } from '$lib/limits';
 import { db } from './db';
 import { maps, worldMembers, worlds, type MapRow, type World } from './db/schema';
 
-export function getMembership(worldId: string, userId: string): Role | null {
-	const row = db
-		.select({ role: worldMembers.role })
-		.from(worldMembers)
-		.where(and(eq(worldMembers.worldId, worldId), eq(worldMembers.userId, userId)))
-		.get();
+export async function getMembership(worldId: string, userId: string): Promise<Role | null> {
+	const row = (
+		await db
+			.select({ role: worldMembers.role })
+			.from(worldMembers)
+			.where(and(eq(worldMembers.worldId, worldId), eq(worldMembers.userId, userId)))
+	)[0];
 	return row?.role ?? null;
 }
 
@@ -17,46 +18,43 @@ export function getMembership(worldId: string, userId: string): Role | null {
 // Returns null when the map does not exist or the user is not a member —
 // callers treat both the same way (404), so non-members cannot even probe
 // which map ids exist.
-export function getMapAccess(
+export async function getMapAccess(
 	mapId: string,
 	userId: string
-): { map: MapRow; world: World; role: Role } | null {
-	const row = db
-		.select({ map: maps, world: worlds })
-		.from(maps)
-		.innerJoin(worlds, eq(maps.worldId, worlds.id))
-		.where(eq(maps.id, mapId))
-		.get();
+): Promise<{ map: MapRow; world: World; role: Role } | null> {
+	const row = (
+		await db
+			.select({ map: maps, world: worlds })
+			.from(maps)
+			.innerJoin(worlds, eq(maps.worldId, worlds.id))
+			.where(eq(maps.id, mapId))
+	)[0];
 	if (!row) return null;
-	const role = getMembership(row.world.id, userId);
+	const role = await getMembership(row.world.id, userId);
 	if (!role) return null;
 	return { map: row.map, world: row.world, role };
 }
 
 // number of worlds this user owns (caps how many they can create)
-export function countOwnedWorlds(userId: string): number {
-	return db.select({ n: count() }).from(worlds).where(eq(worlds.ownerId, userId)).get()?.n ?? 0;
+export async function countOwnedWorlds(userId: string): Promise<number> {
+	return (await db.select({ n: count() }).from(worlds).where(eq(worlds.ownerId, userId)))[0]?.n ?? 0;
 }
 
 // number of maps in a world (caps how many can be created)
-export function countMaps(worldId: string): number {
-	return db.select({ n: count() }).from(maps).where(eq(maps.worldId, worldId)).get()?.n ?? 0;
+export async function countMaps(worldId: string): Promise<number> {
+	return (await db.select({ n: count() }).from(maps).where(eq(maps.worldId, worldId)))[0]?.n ?? 0;
 }
 
-export function createWorld(name: string, ownerId: string): World {
-	return db.transaction((tx) => {
+export async function createWorld(name: string, ownerId: string): Promise<World> {
+	return db.transaction(async (tx) => {
 		const now = new Date();
 		const worldId = crypto.randomUUID();
 		const mapId = crypto.randomUUID();
-		tx.insert(worlds)
-			.values({ id: worldId, name, ownerId, startMapId: mapId, createdAt: now })
-			.run();
-		tx.insert(maps)
-			.values({ id: mapId, worldId, name, width: DEFAULT_MAP_SIZE, height: DEFAULT_MAP_SIZE, createdAt: now })
-			.run();
-		tx.insert(worldMembers)
-			.values({ worldId, userId: ownerId, role: 'owner', createdAt: now })
-			.run();
-		return db.select().from(worlds).where(eq(worlds.id, worldId)).get()!;
+		await tx.insert(worlds).values({ id: worldId, name, ownerId, startMapId: mapId, createdAt: now });
+		await tx
+			.insert(maps)
+			.values({ id: mapId, worldId, name, width: DEFAULT_MAP_SIZE, height: DEFAULT_MAP_SIZE, createdAt: now });
+		await tx.insert(worldMembers).values({ worldId, userId: ownerId, role: 'owner', createdAt: now });
+		return (await tx.select().from(worlds).where(eq(worlds.id, worldId)))[0]!;
 	});
 }

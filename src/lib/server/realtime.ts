@@ -1,5 +1,5 @@
-// In-memory pub/sub for live map updates. Single-process only (matches the
-// better-sqlite3 setup); a multi-process deploy would need external pub/sub.
+// In-memory pub/sub for live map updates. Single-process only; running more
+// than one app instance would need external pub/sub (e.g. Redis) to share it.
 import type { PresenceView } from '$lib/types';
 
 // a connected SSE client; identified by object reference

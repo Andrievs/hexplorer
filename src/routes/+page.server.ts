@@ -8,12 +8,11 @@ import type { Actions, PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ locals }) => {
 	if (!locals.user) redirect(302, '/login');
-	const rows = db
+	const rows = await db
 		.select({ id: worlds.id, name: worlds.name, role: worldMembers.role })
 		.from(worldMembers)
 		.innerJoin(worlds, eq(worldMembers.worldId, worlds.id))
-		.where(eq(worldMembers.userId, locals.user.id))
-		.all();
+		.where(eq(worldMembers.userId, locals.user.id));
 	return { worlds: rows };
 };
 
@@ -25,10 +24,10 @@ export const actions: Actions = {
 		if (name.length < 1 || name.length > 80) {
 			return fail(400, { error: 'World name must be 1–80 characters.' });
 		}
-		if (countOwnedWorlds(locals.user.id) >= MAX_WORLDS_PER_USER) {
+		if ((await countOwnedWorlds(locals.user.id)) >= MAX_WORLDS_PER_USER) {
 			return fail(400, { error: `You can own at most ${MAX_WORLDS_PER_USER} worlds.` });
 		}
-		const world = createWorld(name, locals.user.id);
+		const world = await createWorld(name, locals.user.id);
 		redirect(302, `/world/${world.id}`);
 	}
 };

@@ -11,12 +11,12 @@ export function requireUser(user: User | null): User {
 
 // Common guard for all hex API endpoints: logged in, map exists, member of
 // the map's world. Anything else is a 401/404 before any data is touched.
-export function requireMapAccess(
+export async function requireMapAccess(
 	mapId: string,
 	maybeUser: User | null
-): { map: MapRow; world: World; role: Role; user: User } {
+): Promise<{ map: MapRow; world: World; role: Role; user: User }> {
 	const user = requireUser(maybeUser);
-	const access = getMapAccess(mapId, user.id);
+	const access = await getMapAccess(mapId, user.id);
 	if (!access) error(404, 'Map not found');
 	return { ...access, user };
 }

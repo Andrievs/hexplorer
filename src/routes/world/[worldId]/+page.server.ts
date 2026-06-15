@@ -8,26 +8,26 @@ import { DEFAULT_MAP_SIZE, MAX_MAP_SIZE, MAX_MAPS_PER_WORLD } from '$lib/limits'
 import { SCALE_UNITS, type ScaleUnit } from '$lib/scale';
 import type { Actions, PageServerLoad } from './$types';
 
-function requireWorld(worldId: string, userId: string | undefined) {
+async function requireWorld(worldId: string, userId: string | undefined) {
 	if (!userId) redirect(302, '/login');
-	const world = db.select().from(worlds).where(eq(worlds.id, worldId)).get();
-	const role = world ? getMembership(world.id, userId) : null;
+	const world = (await db.select().from(worlds).where(eq(worlds.id, worldId)))[0];
+	const role = world ? await getMembership(world.id, userId) : null;
 	if (!world || !role) error(404, 'World not found');
 	return { world, role };
 }
 
 // require a manager (owner/gm) AND that the map belongs to this world
-function requireManagedMap(worldId: string, userId: string | undefined, mapId: string) {
-	const { world, role } = requireWorld(worldId, userId);
+async function requireManagedMap(worldId: string, userId: string | undefined, mapId: string) {
+	const { world, role } = await requireWorld(worldId, userId);
 	if (!canManageMaps(role)) error(403, 'Only the owner and GMs can manage maps');
-	const map = db.select().from(maps).where(eq(maps.id, mapId)).get();
+	const map = (await db.select().from(maps).where(eq(maps.id, mapId)))[0];
 	if (!map || map.worldId !== world.id) error(404, 'Map not found');
 	return { world, map };
 }
 
 export const load: PageServerLoad = async ({ params, locals }) => {
-	const { world, role } = requireWorld(params.worldId, locals.user?.id);
-	const rows = db
+	const { world, role } = await requireWorld(params.worldId, locals.user?.id);
+	const rows = await db
 		.select({
 			id: maps.id,
 			name: maps.name,
@@ -37,8 +37,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 			scaleUnit: maps.scaleUnit
 		})
 		.from(maps)
-		.where(eq(maps.worldId, world.id))
-		.all();
+		.where(eq(maps.worldId, world.id));
 	return {
 		world: { id: world.id, name: world.name, startMapId: world.startMapId },
 		role,
@@ -48,7 +47,7 @@ export const load: PageServerLoad = async ({ params, locals }) => {
 
 export const actions: Actions = {
 	create: async ({ params, request, locals }) => {
-		const { world, role } = requireWorld(params.worldId, locals.user?.id);
+		const { world, role } = await requireWorld(params.worldId, locals.user?.id);
 		if (!canManageMaps(role)) error(403, 'Only the owner and GMs can create maps');
 		const form = await request.formData();
 		const name = String(form.get('name') ?? '').trim();
@@ -69,12 +68,12 @@ export const actions: Actions = {
 		) {
 			return fail(400, { error: `Map size must be between 1×1 and ${MAX_MAP_SIZE}×${MAX_MAP_SIZE}.` });
 		}
-		if (countMaps(world.id) >= MAX_MAPS_PER_WORLD) {
+		if ((await countMaps(world.id)) >= MAX_MAPS_PER_WORLD) {
 			return fail(400, { error: `A world can have at most ${MAX_MAPS_PER_WORLD} maps.` });
 		}
-		db.insert(maps)
-			.values({ id: crypto.randomUUID(), worldId: world.id, name, width, height, createdAt: new Date() })
-			.run();
+		await db
+			.insert(maps)
+			.values({ id: crypto.randomUUID(), worldId: world.id, name, width, height, createdAt: new Date() });
 		return { ok: true };
 	},
 
@@ -82,30 +81,30 @@ export const actions: Actions = {
 		const form = await request.formData();
 		const mapId = String(form.get('mapId') ?? '');
 		const name = String(form.get('name') ?? '').trim();
-		const { map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
+		const { map } = await requireManagedMap(params.worldId, locals.user?.id, mapId);
 		if (name.length < 1 || name.length > 80) {
 			return fail(400, { error: 'Map name must be 1–80 characters.' });
 		}
-		db.update(maps).set({ name }).where(eq(maps.id, map.id)).run();
+		await db.update(maps).set({ name }).where(eq(maps.id, map.id));
 		return { ok: true };
 	},
 
 	setStart: async ({ params, request, locals }) => {
 		const form = await request.formData();
 		const mapId = String(form.get('mapId') ?? '');
-		const { world, map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
-		db.update(worlds).set({ startMapId: map.id }).where(eq(worlds.id, world.id)).run();
+		const { world, map } = await requireManagedMap(params.worldId, locals.user?.id, mapId);
+		await db.update(worlds).set({ startMapId: map.id }).where(eq(worlds.id, world.id));
 		return { ok: true };
 	},
 
 	setScale: async ({ params, request, locals }) => {
 		const form = await request.formData();
 		const mapId = String(form.get('mapId') ?? '');
-		const { map } = requireManagedMap(params.worldId, locals.user?.id, mapId);
+		const { map } = await requireManagedMap(params.worldId, locals.user?.id, mapId);
 		// empty amount clears the scale
 		const amountRaw = String(form.get('amount') ?? '').trim();
 		if (amountRaw === '') {
-			db.update(maps).set({ scaleAmount: null, scaleUnit: null }).where(eq(maps.id, map.id)).run();
+			await db.update(maps).set({ scaleAmount: null, scaleUnit: null }).where(eq(maps.id, map.id));
 			return { ok: true };
 		}
 		const amount = Number(amountRaw);
@@ -116,16 +115,16 @@ export const actions: Actions = {
 		if (!SCALE_UNITS.includes(unit)) {
 			return fail(400, { error: 'Invalid scale unit.' });
 		}
-		db.update(maps).set({ scaleAmount: amount, scaleUnit: unit }).where(eq(maps.id, map.id)).run();
+		await db.update(maps).set({ scaleAmount: amount, scaleUnit: unit }).where(eq(maps.id, map.id));
 		return { ok: true };
 	},
 
 	deleteMap: async ({ params, request, locals }) => {
-		const { world, role } = requireWorld(params.worldId, locals.user?.id);
+		const { world, role } = await requireWorld(params.worldId, locals.user?.id);
 		if (!canDeleteMaps(role)) error(403, 'Only the owner can delete maps');
 		const form = await request.formData();
 		const mapId = String(form.get('mapId') ?? '');
-		const map = db.select().from(maps).where(eq(maps.id, mapId)).get();
+		const map = (await db.select().from(maps).where(eq(maps.id, mapId)))[0];
 		if (!map || map.worldId !== world.id) error(404, 'Map not found');
 		// the starting map must always exist; require reassigning it first
 		if (map.id === world.startMapId) {
@@ -133,7 +132,7 @@ export const actions: Actions = {
 		}
 		// FK cascade removes the map's hexes, their notes, and every link
 		// pointing to this map
-		db.delete(maps).where(eq(maps.id, map.id)).run();
+		await db.delete(maps).where(eq(maps.id, map.id));
 		return { ok: true };
 	}
 };

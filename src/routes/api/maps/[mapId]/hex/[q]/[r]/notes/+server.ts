@@ -7,15 +7,16 @@ import { canAddNotes, canSeeUnrevealed } from '$lib/roles';
 import type { RequestHandler } from './$types';
 
 export const POST: RequestHandler = async ({ params, locals, request }) => {
-	const { map, role, user } = requireMapAccess(params.mapId, locals.user);
+	const { map, role, user } = await requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
 	if (!canAddNotes(role)) error(403, 'Viewers cannot add notes');
 
-	const hex = db
-		.select()
-		.from(hexes)
-		.where(and(eq(hexes.mapId, map.id), eq(hexes.q, q), eq(hexes.r, r)))
-		.get();
+	const hex = (
+		await db
+			.select()
+			.from(hexes)
+			.where(and(eq(hexes.mapId, map.id), eq(hexes.q, q), eq(hexes.r, r)))
+	)[0];
 	// you can only note hexes you can see
 	if (!hex || (!hex.revealed && !canSeeUnrevealed(role))) error(404, 'Unexplored hex');
 
@@ -30,16 +31,14 @@ export const POST: RequestHandler = async ({ params, locals, request }) => {
 		error(400, 'Note must be 1–5000 characters');
 	}
 
-	db.insert(notes)
-		.values({
-			id: crypto.randomUUID(),
-			hexId: hex.id,
-			authorId: user.id,
-			visibility,
-			body: text.trim(),
-			createdAt: new Date()
-		})
-		.run();
+	await db.insert(notes).values({
+		id: crypto.randomUUID(),
+		hexId: hex.id,
+		authorId: user.id,
+		visibility,
+		body: text.trim(),
+		createdAt: new Date()
+	});
 
 	return json({ ok: true });
 };

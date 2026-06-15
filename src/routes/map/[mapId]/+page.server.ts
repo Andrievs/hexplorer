@@ -6,7 +6,7 @@ import type { PageServerLoad } from './$types';
 
 export const load: PageServerLoad = async ({ params, locals, url }) => {
 	if (!locals.user) redirect(302, '/login');
-	const access = getMapAccess(params.mapId, locals.user.id);
+	const access = await getMapAccess(params.mapId, locals.user.id);
 	if (!access) error(404, 'Map not found');
 	const { map, world, role } = access;
 

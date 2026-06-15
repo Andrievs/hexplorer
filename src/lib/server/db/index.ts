@@ -1,22 +1,21 @@
-import Database from 'better-sqlite3';
-import { drizzle } from 'drizzle-orm/better-sqlite3';
-import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import fs from 'node:fs';
-import path from 'node:path';
+import { drizzle } from 'drizzle-orm/postgres-js';
+import { migrate } from 'drizzle-orm/postgres-js/migrator';
+import postgres from 'postgres';
+import { building } from '$app/environment';
+import { env } from '$env/dynamic/private';
 import * as schema from './schema';
 
-const dbPath = process.env.DATABASE_PATH ?? 'data/hexmap.db';
-fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+const url = env.DATABASE_URL;
+if (!url) throw new Error('DATABASE_URL is not set');
 
-const sqlite = new Database(dbPath);
-sqlite.pragma('journal_mode = WAL');
-sqlite.pragma('foreign_keys = ON');
-// with WAL, NORMAL is the recommended sync level: still crash-safe, and it
-// skips an fsync on every commit (only risks durability on OS/power loss)
-sqlite.pragma('synchronous = NORMAL');
-// wait briefly instead of erroring if another writer holds the lock
-sqlite.pragma('busy_timeout = 5000');
+// apply pending migrations on startup using a dedicated single-use connection.
+// skipped during `vite build`, which imports this module but has no database.
+if (!building) {
+	const migrationClient = postgres(url, { max: 1 });
+	await migrate(drizzle(migrationClient), { migrationsFolder: 'drizzle' });
+	await migrationClient.end();
+}
 
-export const db = drizzle(sqlite, { schema });
-
-migrate(db, { migrationsFolder: 'drizzle' });
+// the app's pooled query client
+const queryClient = postgres(url);
+export const db = drizzle(queryClient, { schema });

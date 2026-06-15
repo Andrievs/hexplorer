@@ -10,19 +10,20 @@ import type { RequestHandler } from './$types';
 // Authors can delete their own notes; owner/GM can moderate any note.
 export const DELETE: RequestHandler = async ({ params, locals }) => {
 	const user = requireUser(locals.user);
-	const row = db
-		.select({ note: notes, worldId: maps.worldId })
-		.from(notes)
-		.innerJoin(hexes, eq(notes.hexId, hexes.id))
-		.innerJoin(maps, eq(hexes.mapId, maps.id))
-		.where(eq(notes.id, params.noteId))
-		.get();
+	const row = (
+		await db
+			.select({ note: notes, worldId: maps.worldId })
+			.from(notes)
+			.innerJoin(hexes, eq(notes.hexId, hexes.id))
+			.innerJoin(maps, eq(hexes.mapId, maps.id))
+			.where(eq(notes.id, params.noteId))
+	)[0];
 	if (!row) error(404, 'Note not found');
-	const role = getMembership(row.worldId, user.id);
+	const role = await getMembership(row.worldId, user.id);
 	if (!role) error(404, 'Note not found');
 	const isAuthor = row.note.authorId === user.id;
 	if (!isAuthor && !canManageMembers(role)) error(403, 'Not your note');
 
-	db.delete(notes).where(eq(notes.id, row.note.id)).run();
+	await db.delete(notes).where(eq(notes.id, row.note.id));
 	return json({ ok: true });
 };

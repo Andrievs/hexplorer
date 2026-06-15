@@ -24,38 +24,39 @@ function tokenToSessionId(token: string): string {
 	return createHash('sha256').update(token).digest('hex');
 }
 
-export function createSession(userId: string): { token: string; expiresAt: Date } {
+export async function createSession(userId: string): Promise<{ token: string; expiresAt: Date }> {
 	const token = randomBytes(32).toString('base64url');
 	const expiresAt = new Date(Date.now() + SESSION_LIFETIME_MS);
-	db.insert(sessions).values({ id: tokenToSessionId(token), userId, expiresAt }).run();
+	await db.insert(sessions).values({ id: tokenToSessionId(token), userId, expiresAt });
 	return { token, expiresAt };
 }
 
-export function validateSessionToken(token: string): User | null {
+export async function validateSessionToken(token: string): Promise<User | null> {
 	const id = tokenToSessionId(token);
-	const row = db
-		.select({ session: sessions, user: users })
-		.from(sessions)
-		.innerJoin(users, eq(sessions.userId, users.id))
-		.where(eq(sessions.id, id))
-		.get();
+	const row = (
+		await db
+			.select({ session: sessions, user: users })
+			.from(sessions)
+			.innerJoin(users, eq(sessions.userId, users.id))
+			.where(eq(sessions.id, id))
+	)[0];
 	if (!row) return null;
 	if (row.session.expiresAt.getTime() < Date.now()) {
-		db.delete(sessions).where(eq(sessions.id, id)).run();
+		await db.delete(sessions).where(eq(sessions.id, id));
 		return null;
 	}
 	// sliding expiry: extend the session when it is past half its lifetime
 	if (row.session.expiresAt.getTime() - Date.now() < SESSION_LIFETIME_MS / 2) {
-		db.update(sessions)
+		await db
+			.update(sessions)
 			.set({ expiresAt: new Date(Date.now() + SESSION_LIFETIME_MS) })
-			.where(eq(sessions.id, id))
-			.run();
+			.where(eq(sessions.id, id));
 	}
 	return row.user;
 }
 
-export function invalidateSession(token: string): void {
-	db.delete(sessions).where(eq(sessions.id, tokenToSessionId(token))).run();
+export async function invalidateSession(token: string): Promise<void> {
+	await db.delete(sessions).where(eq(sessions.id, tokenToSessionId(token)));
 }
 
 export function setSessionCookie(cookies: Cookies, token: string, expiresAt: Date): void {

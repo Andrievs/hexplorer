@@ -5,8 +5,8 @@ import type { PresenceView } from '$lib/types';
 import type { RequestHandler } from './$types';
 
 // Live event stream for a map: presence updates and hex-changed notifications.
-export const GET: RequestHandler = ({ params, locals }) => {
-	const { map, user } = requireMapAccess(params.mapId, locals.user);
+export const GET: RequestHandler = async ({ params, locals }) => {
+	const { map, user } = await requireMapAccess(params.mapId, locals.user);
 	const mapId = map.id;
 	const who: PresenceView = {
 		userId: user.id,

@@ -8,7 +8,7 @@ import type { RequestHandler } from './$types';
 // Ping a hex: everyone on the map sees an expanding ring in the pinger's
 // colour. Transient — nothing is persisted.
 export const POST: RequestHandler = async ({ params, locals, request }) => {
-	const { map, user } = requireMapAccess(params.mapId, locals.user);
+	const { map, user } = await requireMapAccess(params.mapId, locals.user);
 	const body = (await request.json().catch(() => null)) as { q?: unknown; r?: unknown } | null;
 	if (!body || !Number.isInteger(body.q) || !Number.isInteger(body.r)) {
 		error(400, 'Invalid coordinates');

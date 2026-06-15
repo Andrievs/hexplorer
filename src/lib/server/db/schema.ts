@@ -1,8 +1,11 @@
-import { sqliteTable, text, integer, real, uniqueIndex, index } from 'drizzle-orm/sqlite-core';
+import { pgTable, text, integer, real, boolean, timestamp, uniqueIndex, index } from 'drizzle-orm/pg-core';
 // relative import (not $lib) so drizzle-kit can load this file outside Vite
 import { ROLES } from '../../roles';
 
-export const users = sqliteTable('users', {
+// timestamptz stored/returned as a JS Date, matching the old timestamp_ms mode
+const ts = (name: string) => timestamp(name, { withTimezone: true, mode: 'date' });
+
+export const users = pgTable('users', {
 	id: text('id').primaryKey(),
 	username: text('username').notNull().unique(),
 	passwordHash: text('password_hash').notNull(),
@@ -15,47 +18,47 @@ export const users = sqliteTable('users', {
 	// linked Discord account id (for sign-in/verification; wired up later)
 	discordId: text('discord_id').unique(),
 	// the first account is the admin: unlimited registration invites
-	isAdmin: integer('is_admin', { mode: 'boolean' }).notNull().default(false),
-	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+	isAdmin: boolean('is_admin').notNull().default(false),
+	createdAt: ts('created_at').notNull()
 });
 
 // One-time, time-limited registration links. Like sessions, the id is the
 // SHA-256 of the token in the URL so a DB leak can't reuse a live invite.
 // A creator's quota is spent only when an invite is actually redeemed.
-export const invites = sqliteTable('invites', {
+export const invites = pgTable('invites', {
 	id: text('id').primaryKey(),
 	inviterId: text('inviter_id')
 		.notNull()
 		.references(() => users.id, { onDelete: 'cascade' }),
-	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
-	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
+	createdAt: ts('created_at').notNull(),
+	expiresAt: ts('expires_at').notNull(),
 	redeemedByUserId: text('redeemed_by_user_id').references(() => users.id, { onDelete: 'set null' }),
-	redeemedAt: integer('redeemed_at', { mode: 'timestamp_ms' })
+	redeemedAt: ts('redeemed_at')
 });
 
-export const sessions = sqliteTable('sessions', {
+export const sessions = pgTable('sessions', {
 	// id is the SHA-256 hash of the token held in the cookie, so a DB leak
 	// does not expose usable session tokens
 	id: text('id').primaryKey(),
 	userId: text('user_id')
 		.notNull()
 		.references(() => users.id, { onDelete: 'cascade' }),
-	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull()
+	expiresAt: ts('expires_at').notNull()
 });
 
 // One-time, short-lived password reset tokens. id is the SHA-256 of the
 // token in the link, so a DB leak can't be used to reset anyone's password.
-export const passwordResets = sqliteTable('password_resets', {
+export const passwordResets = pgTable('password_resets', {
 	id: text('id').primaryKey(),
 	userId: text('user_id')
 		.notNull()
 		.references(() => users.id, { onDelete: 'cascade' }),
-	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
-	expiresAt: integer('expires_at', { mode: 'timestamp_ms' }).notNull(),
-	usedAt: integer('used_at', { mode: 'timestamp_ms' })
+	createdAt: ts('created_at').notNull(),
+	expiresAt: ts('expires_at').notNull(),
+	usedAt: ts('used_at')
 });
 
-export const worlds = sqliteTable('worlds', {
+export const worlds = pgTable('worlds', {
 	id: text('id').primaryKey(),
 	name: text('name').notNull(),
 	ownerId: text('owner_id')
@@ -63,10 +66,10 @@ export const worlds = sqliteTable('worlds', {
 		.references(() => users.id),
 	// the map shown when a world is opened without a specific map
 	startMapId: text('start_map_id'),
-	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+	createdAt: ts('created_at').notNull()
 });
 
-export const worldMembers = sqliteTable(
+export const worldMembers = pgTable(
 	'world_members',
 	{
 		worldId: text('world_id')
@@ -76,14 +79,14 @@ export const worldMembers = sqliteTable(
 			.notNull()
 			.references(() => users.id, { onDelete: 'cascade' }),
 		role: text('role', { enum: ROLES }).notNull(),
-		createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+		createdAt: ts('created_at').notNull()
 	},
 	(t) => [uniqueIndex('world_members_world_user').on(t.worldId, t.userId)]
 );
 
 // A map is one hex grid within a world (a region, a city, another plane…).
 // Maps link to each other via hex_links, forming a graph, not a hierarchy.
-export const maps = sqliteTable('maps', {
+export const maps = pgTable('maps', {
 	id: text('id').primaryKey(),
 	worldId: text('world_id')
 		.notNull()
@@ -100,10 +103,10 @@ export const maps = sqliteTable('maps', {
 	// when the map has no scale set
 	scaleAmount: real('scale_amount'),
 	scaleUnit: text('scale_unit', { enum: ['mi', 'ft', 'km', 'm'] }),
-	createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+	createdAt: ts('created_at').notNull()
 });
 
-export const hexes = sqliteTable(
+export const hexes = pgTable(
 	'hexes',
 	{
 		id: text('id').primaryKey(),
@@ -118,17 +121,14 @@ export const hexes = sqliteTable(
 		icon: text('icon'),
 		publicDesc: text('public_desc'),
 		privateDesc: text('private_desc'),
-		revealed: integer('revealed', { mode: 'boolean' }).notNull().default(false),
-		createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
-		updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull()
+		revealed: boolean('revealed').notNull().default(false),
+		createdAt: ts('created_at').notNull(),
+		updatedAt: ts('updated_at').notNull()
 	},
-	(t) => [
-		uniqueIndex('hexes_map_q_r').on(t.mapId, t.q, t.r),
-		index('hexes_map').on(t.mapId)
-	]
+	(t) => [uniqueIndex('hexes_map_q_r').on(t.mapId, t.q, t.r), index('hexes_map').on(t.mapId)]
 );
 
-export const hexLinks = sqliteTable('hex_links', {
+export const hexLinks = pgTable('hex_links', {
 	id: text('id').primaryKey(),
 	hexId: text('hex_id')
 		.notNull()
@@ -141,7 +141,7 @@ export const hexLinks = sqliteTable('hex_links', {
 	label: text('label')
 });
 
-export const notes = sqliteTable(
+export const notes = pgTable(
 	'notes',
 	{
 		id: text('id').primaryKey(),
@@ -154,7 +154,7 @@ export const notes = sqliteTable(
 		// public: every member sees it; private: only the author sees it
 		visibility: text('visibility', { enum: ['public', 'private'] }).notNull(),
 		body: text('body').notNull(),
-		createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull()
+		createdAt: ts('created_at').notNull()
 	},
 	(t) => [index('notes_hex').on(t.hexId)]
 );

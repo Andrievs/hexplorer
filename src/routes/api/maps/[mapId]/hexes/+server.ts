@@ -11,19 +11,18 @@ import type { RequestHandler } from './$types';
 // sparse (only edited ones have rows), so this stays small; the renderer
 // culls to the viewport client-side.
 export const GET: RequestHandler = async ({ params, locals }) => {
-	const { map, role } = requireMapAccess(params.mapId, locals.user);
+	const { map, role } = await requireMapAccess(params.mapId, locals.user);
 
 	const where = canSeeUnrevealed(role)
 		? eq(hexes.mapId, map.id)
 		: and(eq(hexes.mapId, map.id), eq(hexes.revealed, true));
-	const rows = db.select().from(hexes).where(where).all();
+	const rows = await db.select().from(hexes).where(where);
 
-	const links = db
+	const links = await db
 		.select({ link: hexLinks })
 		.from(hexLinks)
 		.innerJoin(hexes, eq(hexLinks.hexId, hexes.id))
-		.where(eq(hexes.mapId, map.id))
-		.all();
+		.where(eq(hexes.mapId, map.id));
 	const linkByHex = new Map(links.map(({ link }) => [link.hexId, link]));
 
 	const out: HexView[] = rows.map((h) => {

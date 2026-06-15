@@ -11,12 +11,12 @@ export const load: PageServerLoad = async ({ locals, url }) => {
 
 	// the very first account bootstraps the instance (becomes admin); after
 	// that, registration is invite-only.
-	if (noUsersYet()) {
+	if (await noUsersYet()) {
 		return { canRegister: true, bootstrap: true, token: null, inviteError: null };
 	}
 
 	const token = url.searchParams.get('invite');
-	const invite = token ? findRedeemableInvite(token) : null;
+	const invite = token ? await findRedeemableInvite(token) : null;
 	return {
 		canRegister: !!invite,
 		bootstrap: false,
@@ -47,8 +47,8 @@ export const actions: Actions = {
 			return fail(400, { username, error: 'Password must be at least 8 characters.' });
 		}
 
-		const bootstrap = noUsersYet();
-		const invite = bootstrap ? null : findRedeemableInvite(token);
+		const bootstrap = await noUsersYet();
+		const invite = bootstrap ? null : await findRedeemableInvite(token);
 		if (!bootstrap && !invite) {
 			return fail(400, {
 				username,
@@ -56,7 +56,7 @@ export const actions: Actions = {
 			});
 		}
 
-		const existing = db.select({ id: users.id }).from(users).where(eq(users.username, username)).get();
+		const existing = (await db.select({ id: users.id }).from(users).where(eq(users.username, username)))[0];
 		if (existing) {
 			return fail(400, { username, error: 'That username is already taken.' });
 		}
@@ -66,17 +66,15 @@ export const actions: Actions = {
 		const id = crypto.randomUUID();
 		let ok = false;
 		try {
-			db.transaction((tx) => {
-				tx.insert(users)
-					.values({
-						id,
-						username,
-						passwordHash: hashPassword(password),
-						isAdmin: bootstrap,
-						createdAt: new Date()
-					})
-					.run();
-				if (invite && !redeemInvite(tx, invite.id, id)) throw new Error('invite-unavailable');
+			await db.transaction(async (tx) => {
+				await tx.insert(users).values({
+					id,
+					username,
+					passwordHash: hashPassword(password),
+					isAdmin: bootstrap,
+					createdAt: new Date()
+				});
+				if (invite && !(await redeemInvite(tx, invite.id, id))) throw new Error('invite-unavailable');
 				ok = true;
 			});
 		} catch {
@@ -86,7 +84,7 @@ export const actions: Actions = {
 			return fail(400, { username, error: 'That invite was just used up. Ask for a new link.' });
 		}
 
-		const { token: sessionToken, expiresAt } = createSession(id);
+		const { token: sessionToken, expiresAt } = await createSession(id);
 		setSessionCookie(cookies, sessionToken, expiresAt);
 		redirect(302, '/');
 	}

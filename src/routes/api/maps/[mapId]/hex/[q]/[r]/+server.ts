@@ -18,15 +18,22 @@ import { isValidIcon } from '$lib/icons';
 import type { HexDetailView } from '$lib/types';
 import type { RequestHandler } from './$types';
 
-function getHexRow(mapId: string, q: number, r: number): Hex | undefined {
-	return db
-		.select()
-		.from(hexes)
-		.where(and(eq(hexes.mapId, mapId), eq(hexes.q, q), eq(hexes.r, r)))
-		.get();
+async function getHexRow(mapId: string, q: number, r: number): Promise<Hex | undefined> {
+	return (
+		await db
+			.select()
+			.from(hexes)
+			.where(and(eq(hexes.mapId, mapId), eq(hexes.q, q), eq(hexes.r, r)))
+	)[0];
 }
 
-function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, userId: string): HexDetailView {
+async function buildDetail(
+	hex: Hex | undefined,
+	q: number,
+	r: number,
+	role: Role,
+	userId: string
+): Promise<HexDetailView> {
 	if (!hex) {
 		return {
 			id: null,
@@ -42,15 +49,14 @@ function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, use
 			notes: []
 		};
 	}
-	const link = db.select().from(hexLinks).where(eq(hexLinks.hexId, hex.id)).get();
+	const link = (await db.select().from(hexLinks).where(eq(hexLinks.hexId, hex.id)))[0];
 	// Only public notes, plus the requester's own private notes — other users'
 	// private notes are excluded in SQL so they never load into memory.
-	const noteRows = db
+	const noteRows = await db
 		.select({ note: notes, username: users.username })
 		.from(notes)
 		.innerJoin(users, eq(notes.authorId, users.id))
-		.where(and(eq(notes.hexId, hex.id), or(eq(notes.visibility, 'public'), eq(notes.authorId, userId))))
-		.all();
+		.where(and(eq(notes.hexId, hex.id), or(eq(notes.visibility, 'public'), eq(notes.authorId, userId))));
 	return {
 		id: hex.id,
 		q: hex.q,
@@ -82,25 +88,25 @@ function buildDetail(hex: Hex | undefined, q: number, r: number, role: Role, use
 }
 
 export const GET: RequestHandler = async ({ params, locals }) => {
-	const { map, role, user } = requireMapAccess(params.mapId, locals.user);
+	const { map, role, user } = await requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
-	const hex = getHexRow(map.id, q, r);
+	const hex = await getHexRow(map.id, q, r);
 
 	if (!canSeeUnrevealed(role) && !hex?.revealed) {
 		error(404, 'Unexplored hex');
 	}
-	return json(buildDetail(hex, q, r, role, user.id));
+	return json(await buildDetail(hex, q, r, role, user.id));
 };
 
 // Upsert hex content. Only fields present in the body are changed, and each
 // privileged field is permission-checked separately.
 export const PUT: RequestHandler = async ({ params, locals, request }) => {
-	const { map, role, user } = requireMapAccess(params.mapId, locals.user);
+	const { map, role, user } = await requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
 	if (!canEditHexes(role)) error(403, 'Your role cannot edit hexes');
 	if (!inBounds(q, r, map.width, map.height)) error(400, 'Hex is outside the map bounds');
 
-	const existing = getHexRow(map.id, q, r);
+	const existing = await getHexRow(map.id, q, r);
 	// players (anyone who can't see unrevealed) must not touch a hex a GM has
 	// placed but not revealed — it's hidden lore
 	if (existing && !existing.revealed && !canSeeUnrevealed(role)) {
@@ -149,41 +155,39 @@ export const PUT: RequestHandler = async ({ params, locals, request }) => {
 
 	const now = new Date();
 	if (existing) {
-		db.update(hexes)
+		await db
+			.update(hexes)
 			.set({ ...patch, updatedAt: now })
-			.where(eq(hexes.id, existing.id))
-			.run();
+			.where(eq(hexes.id, existing.id));
 	} else {
 		// a player can't reveal, so their newly created hexes are revealed by
 		// default — their content is meant to be visible to the table
 		const revealed = canReveal(role) ? (patch.revealed ?? false) : true;
-		db.insert(hexes)
-			.values({
-				id: crypto.randomUUID(),
-				mapId: map.id,
-				q,
-				r,
-				createdAt: now,
-				updatedAt: now,
-				...patch,
-				revealed
-			})
-			.run();
+		await db.insert(hexes).values({
+			id: crypto.randomUUID(),
+			mapId: map.id,
+			q,
+			r,
+			createdAt: now,
+			updatedAt: now,
+			...patch,
+			revealed
+		});
 	}
 
 	// notify others on the map; each client refetches via the role-filtered GET
 	broadcast(map.id, 'hex', { q, r });
-	return json(buildDetail(getHexRow(map.id, q, r), q, r, role, user.id));
+	return json(await buildDetail(await getHexRow(map.id, q, r), q, r, role, user.id));
 };
 
 // Delete a hex entirely; FK cascade removes its link and notes. The hex
 // reverts to unexplored fog on the map.
 export const DELETE: RequestHandler = async ({ params, locals }) => {
-	const { map, role } = requireMapAccess(params.mapId, locals.user);
+	const { map, role } = await requireMapAccess(params.mapId, locals.user);
 	const { q, r } = parseAxial(params.q, params.r);
 	if (!canDeleteHex(role)) error(403, 'Your role cannot delete hexes');
-	const hex = getHexRow(map.id, q, r);
-	if (hex) db.delete(hexes).where(eq(hexes.id, hex.id)).run();
+	const hex = await getHexRow(map.id, q, r);
+	if (hex) await db.delete(hexes).where(eq(hexes.id, hex.id));
 	broadcast(map.id, 'hex', { q, r });
 	return json({ ok: true });
 };

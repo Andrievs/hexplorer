@@ -17,8 +17,8 @@ export const load: PageServerLoad = async ({ locals }) => {
 		email: u.email ?? '',
 		discordLinked: !!u.discordId,
 		isAdmin: u.isAdmin,
-		invitesRemaining: invitesRemaining(u), // number, or null for unlimited
-		invites: listInvites(u.id)
+		invitesRemaining: await invitesRemaining(u), // number, or null for unlimited
+		invites: await listInvites(u.id)
 	};
 };
 
@@ -39,17 +39,17 @@ export const actions: Actions = {
 		if (email !== '' && (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
 			return fail(400, { error: 'Enter a valid email address or leave it blank.' });
 		}
-		db.update(users)
+		await db
+			.update(users)
 			.set({ nickname: nickname || null, color: color || null, email: email || null })
-			.where(eq(users.id, locals.user.id))
-			.run();
+			.where(eq(users.id, locals.user.id));
 		return { ok: true };
 	},
 
 	// mint a one-time, time-limited registration link (shown once)
 	createInvite: async ({ locals, url }) => {
 		if (!locals.user) redirect(302, '/login');
-		const created = createInvite(locals.user);
+		const created = await createInvite(locals.user);
 		if (!created) {
 			return fail(400, { inviteError: 'You have used all of your invites.' });
 		}

@@ -9,69 +9,68 @@ import type { Actions, PageServerLoad } from './$types';
 // roles that can be granted via this page ('owner' is only ever the creator)
 const ASSIGNABLE: Role[] = ['gm', 'player', 'viewer'];
 
-function requireManager(worldId: string, userId: string | undefined) {
+async function requireManager(worldId: string, userId: string | undefined) {
 	if (!userId) redirect(302, '/login');
-	const world = db.select().from(worlds).where(eq(worlds.id, worldId)).get();
-	const role = world ? getMembership(worldId, userId) : null;
+	const world = (await db.select().from(worlds).where(eq(worlds.id, worldId)))[0];
+	const role = world ? await getMembership(worldId, userId) : null;
 	if (!world || !role) error(404, 'World not found');
 	if (!canManageMembers(role)) error(403, 'Only the owner and GMs can manage members');
 	return world;
 }
 
 export const load: PageServerLoad = async ({ params, locals }) => {
-	const world = requireManager(params.worldId, locals.user?.id);
-	const members = db
+	const world = await requireManager(params.worldId, locals.user?.id);
+	const members = await db
 		.select({ userId: worldMembers.userId, username: users.username, role: worldMembers.role })
 		.from(worldMembers)
 		.innerJoin(users, eq(worldMembers.userId, users.id))
-		.where(eq(worldMembers.worldId, world.id))
-		.all();
+		.where(eq(worldMembers.worldId, world.id));
 	return { world: { id: world.id, name: world.name }, members };
 };
 
 export const actions: Actions = {
 	add: async ({ params, request, locals }) => {
-		const world = requireManager(params.worldId, locals.user?.id);
+		const world = await requireManager(params.worldId, locals.user?.id);
 		const form = await request.formData();
 		const username = String(form.get('username') ?? '').trim();
 		const role = String(form.get('role') ?? '') as Role;
 		if (!ASSIGNABLE.includes(role)) return fail(400, { error: 'Invalid role.' });
-		const user = db.select().from(users).where(eq(users.username, username)).get();
+		const user = (await db.select().from(users).where(eq(users.username, username)))[0];
 		if (!user) return fail(400, { error: `No user named "${username}".` });
-		const existing = getMembership(world.id, user.id);
+		const existing = await getMembership(world.id, user.id);
 		if (existing) return fail(400, { error: `${username} is already a member.` });
-		db.insert(worldMembers)
-			.values({ worldId: world.id, userId: user.id, role, createdAt: new Date() })
-			.run();
+		await db
+			.insert(worldMembers)
+			.values({ worldId: world.id, userId: user.id, role, createdAt: new Date() });
 		return { ok: true };
 	},
 
 	setRole: async ({ params, request, locals }) => {
-		const world = requireManager(params.worldId, locals.user?.id);
+		const world = await requireManager(params.worldId, locals.user?.id);
 		const form = await request.formData();
 		const userId = String(form.get('userId') ?? '');
 		const role = String(form.get('role') ?? '') as Role;
 		if (!ASSIGNABLE.includes(role)) return fail(400, { error: 'Invalid role.' });
-		if (getMembership(world.id, userId) === 'owner') {
+		if ((await getMembership(world.id, userId)) === 'owner') {
 			return fail(400, { error: 'The owner role cannot be changed.' });
 		}
-		db.update(worldMembers)
+		await db
+			.update(worldMembers)
 			.set({ role })
-			.where(and(eq(worldMembers.worldId, world.id), eq(worldMembers.userId, userId)))
-			.run();
+			.where(and(eq(worldMembers.worldId, world.id), eq(worldMembers.userId, userId)));
 		return { ok: true };
 	},
 
 	remove: async ({ params, request, locals }) => {
-		const world = requireManager(params.worldId, locals.user?.id);
+		const world = await requireManager(params.worldId, locals.user?.id);
 		const form = await request.formData();
 		const userId = String(form.get('userId') ?? '');
-		if (getMembership(world.id, userId) === 'owner') {
+		if ((await getMembership(world.id, userId)) === 'owner') {
 			return fail(400, { error: 'The owner cannot be removed.' });
 		}
-		db.delete(worldMembers)
-			.where(and(eq(worldMembers.worldId, world.id), eq(worldMembers.userId, userId)))
-			.run();
+		await db
+			.delete(worldMembers)
+			.where(and(eq(worldMembers.worldId, world.id), eq(worldMembers.userId, userId)));
 		return { ok: true };
 	}
 };

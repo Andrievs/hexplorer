@@ -10,17 +10,17 @@ import type { RequestHandler } from './$types';
 // owner or GM. Grouped by world for the link picker UI.
 export const GET: RequestHandler = async ({ locals }) => {
 	const user = requireUser(locals.user);
-	const memberships = db
-		.select({ worldId: worldMembers.worldId, role: worldMembers.role, name: worlds.name })
-		.from(worldMembers)
-		.innerJoin(worlds, eq(worldMembers.worldId, worlds.id))
-		.where(eq(worldMembers.userId, user.id))
-		.all()
-		.filter((m) => canManageMaps(m.role));
+	const memberships = (
+		await db
+			.select({ worldId: worldMembers.worldId, role: worldMembers.role, name: worlds.name })
+			.from(worldMembers)
+			.innerJoin(worlds, eq(worldMembers.worldId, worlds.id))
+			.where(eq(worldMembers.userId, user.id))
+	).filter((m) => canManageMaps(m.role));
 
 	if (memberships.length === 0) return json({ worlds: [] });
 
-	const mapRows = db
+	const mapRows = await db
 		.select({ id: maps.id, worldId: maps.worldId, name: maps.name })
 		.from(maps)
 		.where(
@@ -28,8 +28,7 @@ export const GET: RequestHandler = async ({ locals }) => {
 				maps.worldId,
 				memberships.map((m) => m.worldId)
 			)
-		)
-		.all();
+		);
 
 	return json({
 		worlds: memberships.map((m) => ({

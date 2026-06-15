@@ -19,13 +19,14 @@ export const actions: Actions = {
 		// an email on file. We never reveal whether it matched — same response
 		// either way — so this can't be used to probe which accounts exist.
 		if (identifier) {
-			const user = db
-				.select()
-				.from(users)
-				.where(or(eq(users.username, identifier), eq(users.email, identifier)))
-				.get();
+			const user = (
+				await db
+					.select()
+					.from(users)
+					.where(or(eq(users.username, identifier), eq(users.email, identifier)))
+			)[0];
 			if (user?.email) {
-				const { token } = createResetToken(user.id);
+				const { token } = await createResetToken(user.id);
 				const link = `${url.origin}/reset-password?token=${token}`;
 				await sendMail({
 					to: user.email,
