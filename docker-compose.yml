@@ -1,0 +1,48 @@
+# Hexplorer stack for TrueNAS SCALE (Docker Compose).
+# Reads POSTGRES_PASSWORD and TUNNEL_TOKEN from a .env file next to this one
+# (see deploy/stack.env.example). Public access is via Cloudflare Tunnel, so
+# no ports are published to the host / router.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hexmap
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: hexmap
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hexmap']
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  app:
+    # build locally and ship the image (docker save | docker load), or build
+    # on the NAS with `docker compose up -d --build`. Either way it resolves to
+    # this tag.
+    image: hexplorer:latest
+    build: .
+    restart: unless-stopped
+    environment:
+      ORIGIN: https://hexplorer.auseklis.dev
+      DATABASE_URL: postgresql://hexmap:${POSTGRES_PASSWORD}@db:5432/hexmap
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # outbound-only connection to Cloudflare; routes hexplorer.auseklis.dev to
+  # the app. Configure the public hostname -> http://app:3001 in the Cloudflare
+  # Zero Trust dashboard when you create the tunnel.
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN}
+    depends_on:
+      - app
+
+volumes:
+  pgdata:

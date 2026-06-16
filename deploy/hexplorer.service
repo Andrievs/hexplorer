@@ -1,0 +1,29 @@
+# systemd unit for the Hexplorer Node server.
+# Install: sudo cp deploy/hexplorer.service /etc/systemd/system/
+#          sudo systemctl daemon-reload && sudo systemctl enable --now hexplorer
+[Unit]
+Description=Hexplorer (SvelteKit / adapter-node)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+Type=simple
+User=hexplorer
+WorkingDirectory=/opt/hexplorer
+ExecStart=/usr/bin/node build
+Restart=on-failure
+RestartSec=2
+
+# Non-secret runtime config. HOST=127.0.0.1 keeps the app private — only
+# Caddy (same box) can reach it; the internet hits Caddy on 443.
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3001
+Environment=ORIGIN=https://hexplorer.auseklis.dev
+
+# Secrets (DATABASE_URL=...) live here, not in this unit. Create it as
+# /opt/hexplorer/.env.production with mode 600, owned by the hexplorer user.
+EnvironmentFile=/opt/hexplorer/.env.production
+
+[Install]
+WantedBy=multi-user.target

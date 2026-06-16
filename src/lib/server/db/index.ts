@@ -5,17 +5,19 @@ import { building } from '$app/environment';
 import { env } from '$env/dynamic/private';
 import * as schema from './schema';
 
+// `vite build` imports this module (route analysis) with no database and no
+// env, so everything that needs DATABASE_URL is guarded behind `!building`.
 const url = env.DATABASE_URL;
-if (!url) throw new Error('DATABASE_URL is not set');
+if (!building && !url) throw new Error('DATABASE_URL is not set');
 
-// apply pending migrations on startup using a dedicated single-use connection.
-// skipped during `vite build`, which imports this module but has no database.
 if (!building) {
-	const migrationClient = postgres(url, { max: 1 });
+	// apply pending migrations on startup using a dedicated single-use connection
+	const migrationClient = postgres(url!, { max: 1 });
 	await migrate(drizzle(migrationClient), { migrationsFolder: 'drizzle' });
 	await migrationClient.end();
 }
 
-// the app's pooled query client
-const queryClient = postgres(url);
+// the app's pooled query client (the placeholder is only ever used during
+// build, where it is created lazily and never queried)
+const queryClient = postgres(url ?? 'postgres://localhost');
 export const db = drizzle(queryClient, { schema });

@@ -1,0 +1,27 @@
+# Caddy reverse proxy for the auseklis.dev apps.
+# Caddy automatically obtains and renews HTTPS certificates for each site
+# below (Let's Encrypt), and serves HTTP/2. Put this at /etc/caddy/Caddyfile
+# on the server, then: sudo systemctl reload caddy
+#
+# DNS: each hostname below needs an A record pointing at the server's IP,
+# set to "DNS only" (grey cloud) in Cloudflare so SSE isn't proxied/buffered.
+
+# Hexplorer — the SvelteKit (adapter-node) server runs on localhost:3001.
+# Caddy streams text/event-stream responses automatically, so the live
+# presence / ping SSE works with no extra config.
+hexplorer.auseklis.dev {
+	reverse_proxy 127.0.0.1:3001
+}
+
+# Portfolio landing page at the apex domain. Drop a static index.html (and
+# assets) into /var/www/landing that links to each prototype + its repo.
+auseklis.dev {
+	root * /var/www/landing
+	encode gzip
+	file_server
+}
+
+# Future apps: copy the Hexplorer block, change the hostname and port.
+# otherapp.auseklis.dev {
+# 	reverse_proxy 127.0.0.1:3002
+# }
