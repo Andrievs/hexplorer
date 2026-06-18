@@ -77,6 +77,11 @@ docker compose logs -f cloudflared# should show a registered connection
 To update later: rebuild + `docker save` on your PC, copy the tar over,
 `docker load -i hexplorer.tar`, then `docker compose up -d`.
 
+> The image carries **code only** — runtime config does not travel in it. If
+> you changed `docker-compose.yml` or any env var, also copy the updated
+> `docker-compose.yml` over and update the NAS `.env` before `up -d`,
+> otherwise the new settings won't take effect.
+
 **Alternative: build on the NAS** (needs the full source copied over):
 `docker compose up -d --build`.
 

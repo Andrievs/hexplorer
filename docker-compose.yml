@@ -28,6 +28,8 @@ services:
     environment:
       ORIGIN: https://hexplorer.auseklis.dev
       DATABASE_URL: postgresql://hexmap:${POSTGRES_PASSWORD}@db:5432/hexmap
+      RESEND_API_KEY: ${RESEND_API_KEY}
+      MAIL_FROM: ${MAIL_FROM}
     depends_on:
       db:
         condition: service_healthy
