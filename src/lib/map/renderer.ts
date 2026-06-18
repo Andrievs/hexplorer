@@ -654,12 +654,23 @@ export class HexMapRenderer {
 			return this.worldToScreen(c.x, c.y);
 		});
 
+		const hov = this.hovered;
+		let hoverScreen: { x: number; y: number } | null = null;
+		if (hov) {
+			const c = axialToPixel(hov.q, hov.r, HEX_SIZE);
+			hoverScreen = this.worldToScreen(c.x, c.y);
+		}
+
 		ctx.strokeStyle = COLORS.measure;
 		ctx.lineWidth = Math.max(2, 2.5 * this.zoom * 0.75);
 		ctx.lineJoin = 'round';
 		ctx.lineCap = 'round';
 		ctx.beginPath();
 		screen.forEach((s, i) => (i === 0 ? ctx.moveTo(s.x, s.y) : ctx.lineTo(s.x, s.y)));
+		if (hoverScreen != null)
+		{
+			ctx.lineTo(hoverScreen.x, hoverScreen.y);
+		}
 		ctx.stroke();
 
 		const dotR = Math.max(3, 3.5 * this.zoom * 0.6);
@@ -677,6 +688,18 @@ export class HexMapRenderer {
 			const label = formatDistance(hexDistance(pts[i], pts[i + 1]), this.measureScale);
 			const mx = (screen[i].x + screen[i + 1].x) / 2;
 			const my = (screen[i].y + screen[i + 1].y) / 2;
+			const w = ctx.measureText(label).width + 12;
+			ctx.fillStyle = COLORS.measureLabelBg;
+			ctx.fillRect(mx - w / 2, my - 9, w, 18);
+			ctx.fillStyle = COLORS.measure;
+			ctx.fillText(label, mx, my);
+		}
+
+		if (hov && hoverScreen != null)
+		{
+			const label = formatDistance(hexDistance(pts[pts.length - 1], hov), this.measureScale);
+			const mx = (screen[pts.length - 1].x + hoverScreen.x) / 2;
+			const my = (screen[pts.length - 1].y + hoverScreen.y) / 2;
 			const w = ctx.measureText(label).width + 12;
 			ctx.fillStyle = COLORS.measureLabelBg;
 			ctx.fillRect(mx - w / 2, my - 9, w, 18);
