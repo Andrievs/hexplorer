@@ -30,6 +30,8 @@ services:
       DATABASE_URL: postgresql://hexmap:${POSTGRES_PASSWORD}@db:5432/hexmap
       RESEND_API_KEY: ${RESEND_API_KEY}
       MAIL_FROM: ${MAIL_FROM}
+      DISCORD_CLIENT_ID: ${DISCORD_CLIENT_ID}
+      DISCORD_CLIENT_SECRET: ${DISCORD_CLIENT_SECRET}
     depends_on:
       db:
         condition: service_healthy

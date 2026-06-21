@@ -106,9 +106,7 @@
 		<p class="muted">
 			Link a Discord account to sign in with it. {data.discordLinked ? 'Linked.' : 'Not linked yet.'}
 		</p>
-		<button class="secondary" type="button" disabled title="Discord sign-in is coming soon">
-			{data.discordLinked ? 'Re-link Discord' : 'Link Discord'} — coming soon
-		</button>
+		<a href="/auth/discord">Link Discord</a>
 	</div>
 
 	<div class="card">

@@ -26,6 +26,7 @@
 			</label>
 			<button>Log in</button>
 		</form>
+		<a href="/auth/discord">Sign in with Discord</a>
 		<p class="muted">
 			<a href="/forgot-password">Forgot password?</a>
 		</p>
