@@ -111,6 +111,21 @@ button.danger,
 	border: 1px solid var(--danger);
 }
 
+/* Discord-branded button (blurple); used for link / sign-in */
+button.discord,
+.btn.discord {
+	background: #5865f2;
+	color: #fff;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+}
+
+.btn.discord svg {
+	width: 18px;
+	height: 18px;
+}
+
 .card {
 	background: var(--panel);
 	border: 1px solid var(--border);

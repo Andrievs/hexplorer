@@ -57,5 +57,11 @@ export const actions: Actions = {
 			inviteUrl: `${url.origin}/register?invite=${created.token}`,
 			inviteExpires: created.expiresAt.getTime()
 		};
+	},
+
+	unlinkDiscord: async ({ locals }) => {
+		if (!locals.user) redirect(302, '/login');
+		await db.update(users).set({ discordId: null }).where(eq(users.id, locals.user.id));
+		return { ok: true};
 	}
 };
